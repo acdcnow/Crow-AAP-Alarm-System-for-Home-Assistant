@@ -33,14 +33,13 @@ It communicates directly with the IP module over the local network to provide re
 
 ## 🚀 Installation
 
-### Option 1: HACS (Recommended)
+### Option 1: Marketplace (Recommended)
 
-1. Open HACS in Home Assistant.
-2. Go to "Integrations" > Top right menu > "Custom repositories".
+1. Open the **Marketplace** in Home Assistant (2026.12+).
+2. Connect GitHub when asked, then open the top-right menu > **Custom repositories**.
 3. Add the URL of this repository.
 4. Category: **Integration**.
-5. Click **Install**.
-6. Restart Home Assistant.
+5. Install it and restart Home Assistant.
 
 ### Option 2: Manual Installation
 
@@ -107,6 +106,13 @@ Here is a detailed **CHANGELOG** summarizing the refactoring from the original Y
 
 # Changelog
 
+## [2.4.2] - Terminology and CI cleanup
+
+The docs now call the store the **Marketplace** (Home Assistant's own integration store); the
+metadata file keeps its historical name `hacs.json`, which is the path the Marketplace reads. The
+manifest check moved to `tests/verify_marketplace_manifest.py` and the third-party validation action
+is gone. No behaviour change.
+
 ## [2.4.1] - Packaging fix for 2.4.0
 
 `manifest.json` now orders its keys the way `hassfest` requires (`domain`, `name`, then
@@ -136,7 +142,7 @@ panel had stopped answering, and commands that failed without telling anyone.
 * **Minimum Home Assistant is now 2026.12.0**; the integration uses the 2026.12 device-registry API.
 
 ⚠️ If you are on `2.2.0` you may be running the broken build: the `2.2.0` tag was moved after release
-without a version bump, so HACS never offered the fix. `2.4.0` gives the fixed code its own version.
+without a version bump, so the Marketplace never offered the fix. `2.4.0` gives the fixed code its own version.
 
 ## [2.2.0] - Connection handling, Home Assistant 2026.10.1
 

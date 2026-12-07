@@ -268,7 +268,7 @@ flowchart LR
     B["test_crow_protocol.py<br/>wire formats, RX parsing, change-only dispatch,<br/>connection-state machine, loopback"]
     C["tests/verify_ha_2026_contract.py<br/>platforms, DeviceInfo, availability,<br/>keep-alive normalisation, migration"]
     D["tests/verify_config_flow.py<br/>flow steps, zone form, keep-alive range, translations"]
-    E["HACS plus live panel<br/>manual smoke test"]
+    E["Marketplace plus live panel<br/>manual smoke test"]
 
     A --> B --> C --> D --> E
 ```
@@ -371,5 +371,5 @@ flowchart LR
     Bump --> Tag["Tag<br/>no v prefix"]
     Tag --> Push["Push master and tag"]
     Push --> Rel["GitHub release<br/>prerelease: true for a beta"]
-    Rel --> HACS["HACS offers it = tag<br/>(betas need Show beta versions)"]
+    Rel --> MP["Marketplace offers it = tag<br/>(pre-releases need Pre-release switch)"]
 ```

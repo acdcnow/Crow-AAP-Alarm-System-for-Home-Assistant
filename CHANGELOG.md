@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.4.2] - 2026-12-07
+
+Terminology and CI cleanup. No behaviour change.
+
+* The documentation now calls the store the **Marketplace**, Home Assistant's own integration store.
+  The metadata file keeps its historical name, `hacs.json`, because that is the exact path the
+  Marketplace reads.
+* `tests/verify_hacs_manifest.py` is now `tests/verify_marketplace_manifest.py`, and its schema
+  mirrors the Marketplace integration in Home Assistant core.
+* The third-party validation action is gone; `hassfest` plus the Marketplace manifest check cover the
+  same ground without an extra dependency.
+
 ## [2.4.1] - 2026-12-07
 
 A packaging fix for `2.4.0`, which shipped the `categories` and `connectivity` keys of
@@ -7,7 +19,7 @@ A packaging fix for `2.4.0`, which shipped the `categories` and `connectivity` k
 keys are not `domain`, `name`, then alphabetical, so the `2.4.0` build failed its hassfest check.
 
 * `manifest.json` keys are ordered the way hassfest requires, and
-  `tests/verify_hacs_manifest.py` now asserts the order so this cannot ship again.
+  `tests/verify_marketplace_manifest.py` now asserts the order so this cannot ship again.
 * `brand/dark_logo.png` and `brand/dark_logo@2x.png` were byte-identical copies of `logo.png` and
   `logo@2x.png`; they are removed, which is what hassfest asks for (the light images are the
   fallback).
@@ -18,9 +30,9 @@ keys are not `domain`, `name`, then alphabetical, so the `2.4.0` build failed it
 A version bump, nothing else: the same code as the fixed `2.2.0` build (`416d5b6`).
 
 The `2.2.0` tag was moved after release, from `5feae84` (broken connection handling) to `416d5b6`
-(fixed), without a version bump. HACS compares the manifest version with the installed version, so
+(fixed), without a version bump. The Marketplace compares the manifest version with the installed version, so
 every installation that downloaded the first build kept reporting `2.2.0`, was never offered the fix
-and stayed broken. `2.2.1` gives that code a version HACS will offer to everyone still on `2.2.0`.
+and stayed broken. `2.2.1` gives that code a version the Marketplace will offer to everyone still on `2.2.0`.
 
 Users on `2.2.0b1` are already running equivalent code. `2.4.0` is the next feature release and
 requires Home Assistant 2026.12; installs on 2026.10 or 2026.11 can stay on `2.2.1`.
@@ -34,7 +46,7 @@ commands that failed without telling anyone.
 ### ⚠️ Version history correction
 
 The `2.2.0` tag was moved after release, from `5feae84` (2026-10-10) to `416d5b6` (2026-10-14),
-without a version bump. Installations that downloaded the first build keep reporting `2.2.0`, so HACS
+without a version bump. Installations that downloaded the first build keep reporting `2.2.0`, so the Marketplace
 never offered the fix, and the two builds behave differently under the same version number. `2.4.0`
 gives the fixed code its own version so every install converges. `2.1.0-beta.*`,
 `2.2.0-beta.1` and `2.2.0b1` are superseded.
@@ -110,8 +122,8 @@ gives the fixed code its own version so every install converges. `2.1.0-beta.*`,
 * The Home Assistant contract check runs against the 2026.12 API surface: `DeviceInfo`/`ChildDeviceInfo`,
   the two registry calls, `async_unload_platforms_or_raise`, `HomeAssistantError` translation keys,
   repair issues, `None`-returning setup/migration/unload, and the `transport` diagnostics block.
-* CI also runs `hassfest` and the HACS validation action, and fails when the manifest version does
-  not match the tag that triggered the build.
+* CI also runs `hassfest` and the Marketplace manifest check, and fails when the manifest version
+  does not match the tag that triggered the build.
 
 ## [2.2.0] - 2026-10-14
 
@@ -174,8 +186,9 @@ much of the panel's chatter was forwarded to Home Assistant.
 * The integration no longer needs a restart to recover from a brief network interruption: it recovers
   silently and only reports an outage that outlives its retry.
 * ⚠️ The `2.2.0` tag was moved onto this build, so an installation that still runs the first `2.2.0`
-  build sees the same version number and HACS will not offer an update - use *Redownload* in HACS, or
-  reinstall the integration. Installations on `2.2.0b1` are updated normally (`2.2.0b1` < `2.2.0`).
+  build sees the same version number and the store will not offer an update - use *Redownload* in the
+  Marketplace, or reinstall the integration. Installations on `2.2.0b1` are updated normally
+  (`2.2.0b1` < `2.2.0`).
 
 ## [2.2.0] - 2026-10-10 (first build, superseded)
 
@@ -322,7 +335,7 @@ Supersedes `2.1.2` (published and withdrawn the same day).
   (256x256 / 512x512), `logo.png` / `logo@2x.png` (342x160 / 684x320) and the
   matching `dark_logo*` files were all replaced.
 
-No code change - this release only refreshes the assets HACS and the README
+No code change - this release only refreshes the assets the Marketplace and the README
 show.
 
 ## [2.1.0] - 2026-09-30
@@ -351,7 +364,7 @@ Home Assistant 2026.8 or older should stay on `2.0.0`.
 ### 📝 Documentation
 
 * README: release banner for `2.1.0`, a new Dashboard section with screenshots,
-  and the real repository URL in the HACS instructions (it still contained the
+  and the real repository URL in the Marketplace instructions (it still contained the
   `YOUR_USERNAME/YOUR_REPO_NAME` placeholder, so following them literally added
   a non-existent repository).
 * README: **corrected the Custom Bypass claim.** The integration never offered
@@ -366,7 +379,7 @@ Home Assistant 2026.8 or older should stay on `2.0.0`.
 
 ### 🔧 Fixed
 
-* Manifest and README now report `2.1.0` instead of `2.1.0-beta.2`. HACS
+* Manifest and README now report `2.1.0` instead of `2.1.0-beta.2`. The Marketplace
   compares the tag against the manifest version, so a stable tag with a
   pre-release manifest version never matched.
 * **CI**: the generic `Python application` workflow that shipped with the
@@ -377,19 +390,19 @@ Home Assistant 2026.8 or older should stay on `2.0.0`.
   Python 3.14.
 * **`hacs.json` no longer sets `zip_release`.** The key was inherited from the
   old `master` line (added there on 2026-09-14) and had no `filename` next to
-  it. HACS rejects exactly that combination - "zip_release is True, but
+  it. The Marketplace rejects exactly that combination - "zip_release is True, but
   filename is not set" - and the download step then called `endswith` on the
   missing filename, so **every** install and update failed with
   `Failed to perform the action update/install. 'NoneType' object has no
   attribute 'endswith'`. An integration ships its source rather than a release
-  asset, so the key is not needed at all. `tests/verify_hacs_manifest.py` now
-  validates `hacs.json` and `manifest.json` against HACS's own schemas, and CI
+  asset, so the key is not needed at all. `tests/verify_marketplace_manifest.py` now
+  validates `hacs.json` and `manifest.json` against the Marketplace's own schemas, and CI
   runs it, so this cannot come back unnoticed.
 
   > The `2.1.0` tag was moved onto this fix (and then again onto the cleanup
-  > below) and the release was published again. HACS downloads by tag, so a
-  > repository that was already fetched needs *Redownload* (or *Update*, if HACS
-  > still offers it) after refreshing the repository list.
+  > below) and the release was published again. The Marketplace downloads by tag, so a
+  > repository that was already fetched needs *Redownload* (or *Update*, if the
+  > store still offers it) after refreshing the repository list.
 * **Removed the content the release merge had pulled in from the old `master`
   line.** The promotion used `-X theirs`, which only resolves *conflicting*
   hunks - changes the old line had made to *other* lines of the same file merged
@@ -397,7 +410,7 @@ Home Assistant 2026.8 or older should stay on `2.0.0`.
   had:
 
   * `info.md` - large parts replaced by the 1.1.x description, including a
-    version badge that read `1.1.4`. HACS renders this file as the integration's
+    version badge that read `1.1.4`. The Marketplace renders this file as the integration's
     info panel.
   * `README.md` - a duplicated "Manual Installation" step list and a stray
     "### 2. Device Quantities" section.
@@ -408,10 +421,10 @@ Home Assistant 2026.8 or older should stay on `2.0.0`.
 
   All of it is restored from `HA2026_09_dev`. The tree now differs from that
   branch only by the CI workflow, this changelog,
-  `tests/verify_hacs_manifest.py` and `LICENSE`.
+  `tests/verify_marketplace_manifest.py` and `LICENSE`.
 * **`LICENSE` is the GPL-3.0 file**, not the MIT file the 2.x development line
   carried: the old `master` line added GPL-3.0 on 2026-09-23 and GitHub already
-  reported the repository as GPL-3.0, so nothing changes for HACS. Note however
+  reported the repository as GPL-3.0, so nothing changes for the Marketplace. Note however
   that `2.0.0` and the `2.1.0-beta` releases were published under MIT - restore
   that with `git checkout 2.0.0 -- LICENSE` if MIT is the intended licence.
 

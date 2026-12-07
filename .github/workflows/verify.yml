@@ -45,8 +45,8 @@ jobs:
       - name: Config flow and translations
         run: python tests/verify_config_flow.py
 
-      - name: HACS metadata (hacs.json + manifest.json)
-        run: python tests/verify_hacs_manifest.py
+      - name: Marketplace metadata (hacs.json + manifest.json)
+        run: python tests/verify_marketplace_manifest.py
 
       - name: Release tag matches the manifest version
         if: startsWith(github.ref, 'refs/tags/')
@@ -58,10 +58,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: home-assistant/actions/hassfest@master
 
-  hacs:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: hacs/action@main
-        with:
-          category: integration
+  # The Marketplace schema is checked by tests/verify_marketplace_manifest.py in
+  # the verify job above, against the same `hacs.json` contract the Marketplace
+  # integration in Home Assistant core reads. hassfest covers manifest.json.

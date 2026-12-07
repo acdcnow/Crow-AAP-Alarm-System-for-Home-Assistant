@@ -45,7 +45,7 @@ Out of scope:
 | # | Goal | How it is met |
 |---|---|---|
 | G1 | Work with Home Assistant **2026.10.1+** without deprecation warnings or removals | See §7 conformance table; `via_device_id`, `entry.runtime_data`, `AddConfigEntryEntitiesCallback`, `async_entity_id_changed` |
-| G2 | Install cleanly through HACS with **no Python dependency** to resolve | Driver vendored under `pycrowipmodule/`; manifest `requirements` removed |
+| G2 | Install cleanly through the Marketplace with **no Python dependency** to resolve | Driver vendored under `pycrowipmodule/`; manifest `requirements` removed |
 | G3 | Stay usable when the panel or network is unavailable, **without flapping** | Availability driven by the *reported* connection state; a blip is retried before it is reported; a repeated status is not dispatched; supervised reconnect with backoff |
 | G4 | Report every panel signal the protocol exposes | 16 zones, 2 areas, 8 outputs, 21 system statuses |
 | G5 | Be diagnosable from a user's Home Assistant instance | Downloadable diagnostics with redaction, plus a "System Status" text sensor |
@@ -106,7 +106,7 @@ These are the forces that determined the design. Each maps to a decision in §5.
 | Sockets block; Home Assistant's loop must not | All socket I/O lives on one dedicated thread, never on the event loop |
 | The panel accepts a single connection | Setup waits for the previous socket to be released; unload waits before returning |
 | The upstream PyPI driver is unmaintained and py2/py3-era | Driver vendored, modernised, and made reload-safe |
-| Home Assistant's integration contract evolves quickly | Deprecations are tracked explicitly (§7) and version-pinned via `hacs.json` |
+| Home Assistant's integration contract evolves quickly | Deprecations are tracked explicitly (§7) and version-pinned via `hacs.json` (the metadata file the Marketplace reads) |
 | Panel firmware variations exist | Firmware version is captured at setup and shown as `sw_version` |
 
 ---
@@ -129,7 +129,7 @@ imported relatively (`from .pycrowipmodule import CrowIPAlarmPanel`). The manife
 * ✔ The protocol layer can be fixed alongside the integration in one commit.
 * ✔ `pycrowipmodule` within the integration can never collide with an unrelated PyPI package.
 * ✘ Upstream fixes no longer arrive automatically; the vendored copy must be maintained.
-* ✘ HACS downloads the release archive, so `brand/` and the vendored package must stay inside
+* ✘ The Marketplace downloads the release archive, so `brand/` and the vendored package must stay inside
   `custom_components/crowipmodule/` (they do).
 
 ### 5.2 DEC-2 — Blocking, threaded socket rather than asyncio streams
@@ -445,7 +445,7 @@ Verified against the real 2026.12 sources; each row is asserted by
 ```
 <config>/custom_components/crowipmodule/
 ```
-Installed by HACS from GitHub release archive `2.4.0` (or the branch), or copied manually.
+Installed by the Marketplace from GitHub release archive `2.4.1` (or the branch), or copied manually.
 Home Assistant imports the package at startup; the config entry lives in
 `.storage/core.config_entries`, not in YAML. Per-entry runtime objects are constructed at setup and
 released at unload.
@@ -461,7 +461,7 @@ released at unload.
 | RISK-3 | `_is_connected` is read from several threads without a lock | Theoretically stale reads | **Low.** CPython attribute assignment is atomic. `_reported_connected` - the value availability actually follows - *is* guarded by `_state_lock`, because two threads may report a transition at once. |
 | RISK-4 | No `async_step_import` exists and no `CONFIG_SCHEMA` is defined, so the integration cannot be configured from YAML | Nothing to migrate; no YAML path at all | **Accepted.** UI-based code is always created directly by the user. |
 | RISK-5 | Vendored driver will drift from upstream | Missing upstream fixes | **Accepted** by DEC-1; upstream is effectively dormant. |
-| RISK-6 | `hacs.json` pins `homeassistant: 2026.12.0`, so this release will not install on 2026.11 or older | Blocks older installs | **Deliberate.** 2026.12 is the tested floor because the device-registry API changed in 2026.12. Users on 2026.10/2026.11 stay on `2.2.0`, users on 2026.9 stay on `2.1.4`. |
+| RISK-6 | `hacs.json` pins `homeassistant: 2026.12.0`, so this release will not install on 2026.11 or older | Blocks older installs | **Deliberate.** 2026.12 is the tested floor because the device-registry API changed in 2026.12. Users on 2026.10/2026.11 stay on `2.2.1`, users on 2026.9 stay on `2.1.4`. |
 | RISK-7 | No live-hardware CI | Regressions only surface with a real panel | Mitigated by the protocol self-test and stub harnesses. |
 
 ---

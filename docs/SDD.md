@@ -798,7 +798,7 @@ They found two real defects during development, which is why they are kept in-tr
 | Requirement | Implementation | Verified by |
 |---|---|---|
 | G1 HA 2026.10.1 conformance | ACD §7 table | `tests/verify_ha_2026_contract.py` |
-| G2 No pip dependency | vendored driver, no `requirements` | HACS install; manifest inspection |
+| G2 No pip dependency | vendored driver, no `requirements` | Marketplace install; manifest inspection |
 | G3 Availability correctness | `available` follows `connected`; driver reports transitions only and absorbs blips | `test_crow_protocol.py`; `tests/verify_ha_2026_contract.py` |
 | G4 Full signal coverage | §4.3 tables | `test_crow_protocol.py` |
 | G5 Diagnosability | `diagnostics.py`, System Status sensor | `tests/verify_ha_2026_contract.py` |

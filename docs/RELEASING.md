@@ -1,7 +1,7 @@
 # Releasing
 
 The release mechanics exist because of the `2.2.0` incident: the tag was moved to a fixed build
-without a version bump, so HACS compared `2.2.0` with the installed `2.2.0`, never offered the fix,
+without a version bump, so the Marketplace compared `2.2.0` with the installed `2.2.0`, never offered the fix,
 and every install kept the broken code. The rules below prevent that.
 
 ## Rules
@@ -26,7 +26,7 @@ git status --porcelain          # must be empty
 python test_crow_protocol.py
 python tests/verify_ha_2026_contract.py
 python tests/verify_config_flow.py
-python tests/verify_hacs_manifest.py
+python tests/verify_marketplace_manifest.py
 
 # 2. version
 #    - custom_components/crowipmodule/manifest.json  "version"
@@ -43,8 +43,8 @@ git tag <version>
 git push origin master <version>
 ```
 
-After the push: check the **Verify**, **hassfest** and **hacs** jobs on the tag build, then confirm
-that HACS offers the new version. The tag build is the artefact users install - not the branch.
+After the push: check the **Verify** and **hassfest** jobs on the tag build, then confirm that the
+Marketplace offers the new version. The tag build is the artefact users install - not the branch.
 
 ## What each harness covers
 
@@ -53,7 +53,7 @@ that HACS offers the new version. The tag build is the artefact users install - 
 | `test_crow_protocol.py` | Wire formats, parsing, change-only dispatch, connection supervisor, half-open watchdog, multi-zone alarm model, zone→area mapping, code redaction, command spacing, a real-socket loopback run |
 | `tests/verify_ha_2026_contract.py` | The Home Assistant 2026.12 API surface: `DeviceInfo`/`ChildDeviceInfo`, registry calls, `async_unload_platforms_or_raise`, `ConfigEntryError`, translated `HomeAssistantError`, repair issues, entity translations, `None`-returning setup/migration/unload, diagnostics |
 | `tests/verify_config_flow.py` | Config/options flow steps, zone schema, translation keys in all five languages, `strings.json` ↔ `translations/en.json` |
-| `tests/verify_hacs_manifest.py` | `hacs.json` and `manifest.json` against HACS's own schemas |
+| `tests/verify_marketplace_manifest.py` | `hacs.json` and `manifest.json` against the Marketplace's own schemas |
 | `tests/verify_release_tag.py` | Tag equals `manifest.version` |
 
 `pytest-homeassistant-custom-component` is not used: no release of it pins Home Assistant 2026.12 yet,

@@ -20,7 +20,7 @@ versions are:
 | current `2.2.0` | `2.2.0` | `416d5b6` | 2026-10-14 07:53 | `2.2.0` | same code as `2.2.0b1` plus docs/tests |
 
 The `2.2.0` tag was moved from the 2026-10-10 build to the 2026-10-14 build
-without a version bump. HACS compares the manifest version (`2.2.0`) with the
+without a version bump. The Marketplace compares the manifest version (`2.2.0`) with the
 installed version (`2.2.0`) and therefore never offers the fixed build to users
 who installed between 2026-10-10 and 2026-10-14.
 
@@ -106,11 +106,11 @@ days. Estimates are rough and assume one developer familiar with the code.
 | F1 | `DeviceInfo` dataclass and `async_get_or_create_from_info` | P2 | S | — |
 | F2 | Child device for `Crow Alarm Sensors` | P2 | M | F1 |
 | F3 | Config entry functions return `None` | P2 | M | — |
-| F4 | Manifest and HACS metadata | P2 | S | F3 |
+| F4 | Manifest and Marketplace metadata | P2 | S | F3 |
 | F5 | Entity translations | P2 | M | — |
 | F6 | Remove legacy `async_setup` | P3 | S | — |
 | F7 | Real Home Assistant test harness | P2 | L | F3, F5 |
-| F8 | hassfest and HACS action | P2 | S | F4, F5 |
+| F8 | hassfest and Marketplace manifest check | P2 | S | F4, F5 |
 | G1 | Decide single-instance vs multi-panel | P1 | decision | — |
 | G2 | Scope unique IDs and identifiers | P2 | L | G1 |
 | G3 | Multi-entry registry tests | P2 | M | G2 |
@@ -249,7 +249,7 @@ P3 = nice to have.
 
 Acceptance criteria:
 
-- HACS offers `2.2.1` to users on any `2.2.0` build.
+- The Marketplace offers `2.2.1` to users on any `2.2.0` build.
 - `manifest.version` equals the tag.
 - The release notes explain that `2.2.1` is the fixed `2.2.0` build and that
   `2.2.0b1` users are already on equivalent code.
@@ -569,7 +569,7 @@ Acceptance criteria:
   `False` for a downgrade.
 - Update the stub harness expectations from `True` to `None`.
 
-#### F4. Manifest and HACS metadata — P2
+#### F4. Manifest and Marketplace metadata — P2
 
 - `manifest.json`: add
   `"categories": ["security_safety.alarm_systems"]` and
@@ -610,10 +610,10 @@ Acceptance criteria:
   - diagnostics redaction
 - Keep the existing fast stub harnesses; run both in CI.
 
-#### F8. hassfest and HACS action — P2
+#### F8. hassfest and Marketplace manifest check — P2
 
 - Add `home-assistant/actions/hassfest` to CI.
-- Add `hacs/action` with `category: integration`.
+- Validate the repository against the Marketplace `hacs.json` schema in CI (no third-party action needed).
 - Both are required for the Marketplace catalog.
 - Fix any warnings they surface.
 
@@ -716,7 +716,7 @@ not change behaviour.
 | Registry | hub device, child device, entity device IDs, ID preservation | 2.4.0 |
 | HA API | real HA 2026.12 pytest run, no deprecation warnings | 2.4.0 |
 | Translations | entity names in all five languages | 2.4.0 |
-| Marketplace | hassfest + HACS action | 2.4.0 |
+| Marketplace | hassfest + Marketplace manifest check | 2.4.0 |
 | Transport | asyncio connect/read/reconnect/cancel, benchmarks | 3.0.0 |
 
 ---
@@ -764,7 +764,7 @@ not change behaviour.
 | Asyncio rewrite changes protocol timing | Keep the parser and state model, replay the same fixtures, and ship as a major version. |
 | Panel firmware cannot handle the 250 ms command gap | Make the gap a module constant; test arm/disarm on the real panel; adjust if needed. |
 | Two-area mapping default changes behaviour | Default to Area A, document it, and ask users with two areas to confirm the mapping. |
-| HACS users on older HA cannot install 2.4.0 | Publish 2.3.x first; set the minimum version only in 2.4.0. |
+| Marketplace users on older HA cannot install 2.4.0 | Publish 2.3.x first; set the minimum version only in 2.4.0. |
 
 ---
 
@@ -794,7 +794,7 @@ A release is done when:
 
 - All existing harnesses pass.
 - New tests for the changed behaviour pass.
-- `hassfest` and the HACS action pass.
+- `hassfest` and the Marketplace manifest check pass.
 - `manifest.version` equals the release tag.
 - The release notes state the minimum Home Assistant version.
 - The README and `info.md` describe the new behaviour.
@@ -810,7 +810,7 @@ A release is done when:
 
 | ID | Status |
 | --- | --- |
-| A1 | **Done.** The fixed `2.2.0` code (`416d5b6`) re-released under a version HACS will offer. Commit `0927d4f`, tag `2.2.1`. |
+| A1 | **Done.** The fixed `2.2.0` code (`416d5b6`) re-released under a version the Marketplace will offer. Commit `0927d4f`, tag `2.2.1`. |
 
 ### Shipped in `2.4.0` (2026-12-07)
 
@@ -848,7 +848,7 @@ A release is done when:
 | F5 | **Done.** Entity translation keys in five languages. | `strings.json`, `translations/*.json` |
 | F6 | **Done.** Legacy `async_setup` removed. | `__init__.py` |
 | F7 | **Blocked.** No `pytest-homeassistant-custom-component` release pins HA 2026.12 yet. Substituted by a real-HA-API contract harness. | `tests/verify_ha_2026_contract.py` |
-| F8 | **Done.** hassfest + HACS action jobs. | `.github/workflows/verify.yml` |
+| F8 | **Done.** hassfest job plus the Marketplace manifest check. | `.github/workflows/verify.yml` |
 | G1 | **Decision taken: single instance.** Config flow aborts with `single_instance_allowed`. | `config_flow.py` |
 | G2 | Deferred — needs the ID migration, not safe without G3. | — |
 | G3 | Deferred with G2. | — |

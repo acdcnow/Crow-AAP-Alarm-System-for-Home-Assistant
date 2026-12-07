@@ -1,26 +1,27 @@
-"""Validate the HACS metadata of this repository.
+"""Validate the Marketplace metadata of this repository.
 
-`hacs.json` is not just documentation: HACS parses it with the schema below and
-refuses to install a repository that violates it. The 2.1.0 release shipped a
-`hacs.json` inherited from the old `master` line that contained
+`hacs.json` is not just documentation: the Home Assistant Marketplace parses it
+with the schema below and refuses to install a repository that violates it. The
+file kept its historical name, it is the contract the Marketplace reads.
+The 2.1.0 release shipped a `hacs.json` inherited from the old `master` line
+that contained
 
     "zip_release": true
 
-without a `filename`, which HACS rejects ("zip_release is True, but filename is
-not set") and which made installation fail with
+without a `filename`, which the Marketplace rejects ("zip_release is True, but
+filename is not set") and which made installation fail with
 
     Failed to perform the action update/install. 'NoneType' object has no
     attribute 'endswith'
 
 because the download step then calls `filename.endswith(...)`.
 
-The schemas are copies of HACS's own
-(`custom_components/hacs/utils/validate.py` -> `HACS_MANIFEST_JSON_SCHEMA`,
-`INTEGRATION_MANIFEST_JSON_SCHEMA`, and
-`custom_components/hacs/validate/hacsjson.py`). Keep them in sync when HACS
-changes them.
+The schemas mirror the ones the Marketplace integration in Home Assistant core
+uses (`homeassistant/components/marketplace/utils/validate.py`:
+`REPOSITORY_MANIFEST_VALUES`, `INTEGRATION_MANIFEST_VALUES`). Keep them in sync
+when the Marketplace changes them.
 
-Run:  python tests/verify_hacs_manifest.py
+Run:  python tests/verify_marketplace_manifest.py
 """
 
 from __future__ import annotations
@@ -42,14 +43,14 @@ except ImportError:
         "voluptuous is required: python -m pip install --target tests/vendor voluptuous"
     )
 
-HACS_JSON = REPO / "hacs.json"
+MARKETPLACE_JSON = REPO / "hacs.json"
 MANIFEST_JSON = REPO / "custom_components" / "crowipmodule" / "manifest.json"
 INFO_FILES = ("readme.md", "readme", "info.md", "info")
 
-# --- copied from HACS: custom_components/hacs/utils/validate.py ---------------
+# --- mirrors the Marketplace in core: marketplace/utils/validate.py ----------
 # Allowed keys. `extra=vol.PREVENT_EXTRA` means an unknown key is an ERROR, so
 # inherited keys from other ecosystems (iot_class, domains, ...) must not linger.
-HACS_MANIFEST_JSON_SCHEMA = vol.Schema(
+MARKETPLACE_MANIFEST_JSON_SCHEMA = vol.Schema(
     {
         vol.Optional("content_in_root"): bool,
         vol.Optional("country"): vol.Any(list, str),
@@ -93,19 +94,19 @@ def check(condition: bool, message: str) -> None:
 
 
 def main() -> int:
-    if not HACS_JSON.is_file():
-        sys.exit("hacs.json is missing - HACS would report the repository as invalid")
+    if not MARKETPLACE_JSON.is_file():
+        sys.exit("hacs.json is missing - the Marketplace would report the repository as invalid")
 
-    raw = json.loads(HACS_JSON.read_text(encoding="utf-8"))
+    raw = json.loads(MARKETPLACE_JSON.read_text(encoding="utf-8"))
     print(f"hacs.json = {json.dumps(raw, indent=2)}\n")
 
     try:
-        HACS_MANIFEST_JSON_SCHEMA(raw)
-        check(True, "hacs.json matches HACS_MANIFEST_JSON_SCHEMA (no unknown keys)")
+        MARKETPLACE_MANIFEST_JSON_SCHEMA(raw)
+        check(True, "hacs.json matches MARKETPLACE_MANIFEST_JSON_SCHEMA (no unknown keys)")
     except vol.Invalid as err:
-        check(False, f"hacs.json violates the HACS schema: {err}")
+        check(False, f"hacs.json violates the Marketplace schema: {err}")
 
-    # The rule that broke 2.1.0 (validate/hacsjson.py, INTEGRATION category).
+    # The rule that broke 2.1.0 (the Marketplace's zip_release/filename check).
     check(
         not (raw.get("zip_release") and not raw.get("filename")),
         "zip_release is not set without a filename",
@@ -131,7 +132,7 @@ def main() -> int:
         INTEGRATION_MANIFEST_JSON_SCHEMA(manifest)
         check(True, "manifest.json matches INTEGRATION_MANIFEST_JSON_SCHEMA")
     except vol.Invalid as err:
-        check(False, f"manifest.json violates the HACS schema: {err}")
+        check(False, f"manifest.json violates the Marketplace schema: {err}")
 
     check(manifest.get("domain") == "crowipmodule", "manifest domain is crowipmodule")
     check(
@@ -139,11 +140,11 @@ def main() -> int:
         f"custom_components/{manifest.get('domain')}/ exists",
     )
 
-    # HACS compares the release tag against the manifest version.
+    # The Marketplace compares the release tag against the manifest version.
     tag = manifest["version"]
     check(
         raw.get("hacs", tag) == tag,
-        f"manifest version {tag!r} is what HACS will compare against the tag",
+        f"manifest version {tag!r} is what the Marketplace will compare against the tag",
     )
 
     # hassfest requires domain and name first, the rest alphabetically. A wrong

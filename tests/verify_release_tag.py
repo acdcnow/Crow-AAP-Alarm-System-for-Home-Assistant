@@ -1,9 +1,9 @@
 """Fail a release build when the git tag and manifest version disagree.
 
-HACS compares the tag with `manifest.json`'s `version` and only offers an update
+The Marketplace compares the tag with `manifest.json`'s `version` and only offers an update
 when the tag is newer. The `2.2.0` release showed what happens when the two drift:
 the tag was moved to a fixed build without a version bump, so every install kept
-the broken code and HACS never offered the fix because `2.2.0` was already
+the broken code and the store never offered the fix because `2.2.0` was already
 installed.
 
 This guard runs on a tag build and fails when
@@ -44,7 +44,7 @@ def main(argv: list[str]) -> int:
     print(f"tag={tag!r} manifest.version={version!r}")
     if normalise(tag) != version:
         print(
-            "FAIL: the tag does not match manifest.version. HACS compares the tag "
+            "FAIL: the tag does not match manifest.version. The Marketplace compares the tag "
             "against manifest.version, so this build would never be offered as an "
             "update to installations that already run it.",
             file=sys.stderr,
