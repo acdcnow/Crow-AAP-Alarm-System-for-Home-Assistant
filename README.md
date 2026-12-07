@@ -8,10 +8,13 @@ This is a custom integration for **Home Assistant** to control **Crow Runner**, 
 
 Unlike previous solutions, this integration uses a **direct local TCP implementation** (the driver is vendored inside the integration, so no external Python dependency is installed) to ensure robust connection handling, specific command sequences (`Code` -> `Command` -> `Enter`), and accurate status parsing.
 
-> **Current release: `2.4.0`.** Targets Home Assistant 2026.12.0.
+> **Current release: `2.4.1`.** Targets Home Assistant 2026.12.0.
 > Users still on Home Assistant 2026.9 should stay on `2.1.4`; installs on
 > 2026.10 or 2026.11 should move to **`2.2.1`**, which carries the same
-> connection fixes as `2.4.0` without the 2026.12 requirement.
+> connection fixes as `2.4.1` without the 2026.12 requirement.
+>
+> `2.4.1` is `2.4.0` with the `manifest.json` key order hassfest requires - no
+> behaviour change.
 >
 > `2.4.0` is the reliability release. It fixes the two things that made the
 > integration feel unreliable: a link that looked alive while the panel had
@@ -34,7 +37,7 @@ Unlike previous solutions, this integration uses a **direct local TCP implementa
 >
 > ⚠️ **If you are on `2.2.0` you may be running the broken build.** The `2.2.0` tag
 > was moved after release without a version bump, so HACS never offered the fix.
-> `2.2.1` is that fixed build under a version HACS will offer, and `2.4.0` adds the
+> `2.2.1` is that fixed build under a version HACS will offer, and `2.4.1` adds the
 > reliability work on top. See
 > [Version history correction](CHANGELOG.md#240---2026-12-07).
 >

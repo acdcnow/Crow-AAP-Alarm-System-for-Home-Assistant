@@ -1,19 +1,19 @@
 {
   "domain": "crowipmodule",
   "name": "Crow/AAP Alarm IP Module",
+  "categories": [
+    "security_safety.alarm_systems"
+  ],
   "codeowners": [
     "@acdcnow"
   ],
   "config_flow": true,
+  "connectivity": [
+    "network"
+  ],
   "documentation": "https://github.com/acdcnow/Crow-AAP-Alarm-System-for-Home-Assistant",
   "integration_type": "hub",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/acdcnow/Crow-AAP-Alarm-System-for-Home-Assistant/issues",
-  "categories": [
-    "security_safety.alarm_systems"
-  ],
-  "connectivity": [
-    "network"
-  ],
-  "version": "2.4.0"
+  "version": "2.4.1"
 }

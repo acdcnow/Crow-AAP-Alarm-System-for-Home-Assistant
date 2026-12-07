@@ -146,6 +146,15 @@ def main() -> int:
         f"manifest version {tag!r} is what HACS will compare against the tag",
     )
 
+    # hassfest requires domain and name first, the rest alphabetically. A wrong
+    # order fails the hassfest job on the release build, which is how 2.4.0
+    # shipped with `categories`/`connectivity` appended at the end.
+    keys = list(manifest)
+    check(
+        keys[:2] == ["domain", "name"] and keys[2:] == sorted(keys[2:]),
+        "manifest keys are ordered domain, name, then alphabetically (hassfest)",
+    )
+
     print("\n" + "=" * 40)
     if FAILURES:
         print(f"{len(FAILURES)} of {CHECKS} checks FAILED")

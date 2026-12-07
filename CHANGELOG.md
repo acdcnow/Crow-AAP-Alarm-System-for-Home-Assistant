@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.4.1] - 2026-12-07
+
+A packaging fix for `2.4.0`, which shipped the `categories` and `connectivity` keys of
+`manifest.json` out of order. Home Assistant does not care, but `hassfest` rejects a manifest whose
+keys are not `domain`, `name`, then alphabetical, so the `2.4.0` build failed its hassfest check.
+
+* `manifest.json` keys are ordered the way hassfest requires, and
+  `tests/verify_hacs_manifest.py` now asserts the order so this cannot ship again.
+* `brand/dark_logo.png` and `brand/dark_logo@2x.png` were byte-identical copies of `logo.png` and
+  `logo@2x.png`; they are removed, which is what hassfest asks for (the light images are the
+  fallback).
+* No code change. `2.4.0` and `2.4.1` behave identically.
+
 ## [2.2.1] - 2026-12-07
 
 A version bump, nothing else: the same code as the fixed `2.2.0` build (`416d5b6`).

@@ -107,6 +107,12 @@ Here is a detailed **CHANGELOG** summarizing the refactoring from the original Y
 
 # Changelog
 
+## [2.4.1] - Packaging fix for 2.4.0
+
+`manifest.json` now orders its keys the way `hassfest` requires (`domain`, `name`, then
+alphabetically) and the two byte-identical `brand/dark_logo*.png` copies are gone. No behaviour
+change.
+
 ## [2.4.0] - Reliability, Home Assistant 2026.12.0
 
 Fixes the two things that made the integration feel unreliable: a link that looked alive while the
