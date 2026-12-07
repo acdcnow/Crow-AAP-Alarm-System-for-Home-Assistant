@@ -46,6 +46,12 @@ git push origin master <version>
 After the push: check the **Verify** and **hassfest** jobs on the tag build, then confirm that the
 Marketplace offers the new version. The tag build is the artefact users install - not the branch.
 
+Finally publish the **GitHub Release** for the tag, because that is what the Marketplace shows as the
+release notes. Use the CHANGELOG section as the changelog part and add the technical detail the
+CHANGELOG leaves out (protocol formats, timeouts, registry behaviour, diagnostics keys, what the
+harnesses assert). Keep the body plain ASCII: a body written through a Windows console ends up with
+mojibake in the emoji and arrow characters, as the `2.2.0` release still shows.
+
 ## What each harness covers
 
 | Harness | Covers |
