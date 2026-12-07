@@ -1,5 +1,29 @@
 # Changelog
 
+## [2.4.3] - 2026-12-07
+
+Fixes a regression in `2.4.2` (and `2.4.0`/`2.4.1`) that created **no zone binary sensors at all**.
+Every zone entity was rejected with
+
+```
+crowipmodule: Not adding entity, error adding device:
+ChildDeviceInfo.__init__() missing 1 required keyword-only argument: 'parent_device_id'
+```
+
+* `build_zone_device_info()` built the `ChildDeviceInfo` of the *Crow Alarm Sensors* device without
+  the `parent_device_id` constructor argument and assigned the attribute afterwards. Home Assistant
+  2026.12 declares `parent_device_id` as a **required keyword-only** field, so the object could not be
+  constructed and each zone entity failed while its device was registered.
+* The parent id is now passed to the constructor. Without a parent (the panel device could not be
+  registered) the helper falls back to a plain top-level `DeviceInfo`, so zone entities exist even in
+  that case and a later run converts the device into the child in place.
+* `tests/verify_ha_2026_contract.py` mirrored the old, lenient signature. Its `ChildDeviceInfo` stub now
+  requires `identifiers` and `parent_device_id` exactly like Home Assistant 2026.12, and two checks
+  cover the child construction and the parent-less fallback. The harness fails against the buggy
+  builder.
+
+No configuration change. Zones appear after the update and a restart.
+
 ## [2.4.2] - 2026-12-07
 
 Terminology and CI cleanup. No behaviour change.

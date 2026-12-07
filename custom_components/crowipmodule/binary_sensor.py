@@ -59,8 +59,8 @@ def zone_unique_id(zone_number: int) -> str:
     return f"crow_zone_{zone_number}"
 
 
-def zone_device_info(runtime_data: CrowRuntimeData) -> ChildDeviceInfo:
-    """Return the ``ChildDeviceInfo`` of the device the zone entities live on.
+def zone_device_info(runtime_data: CrowRuntimeData) -> ChildDeviceInfo | DeviceInfo:
+    """Return the device info of the device the zone entities live on.
 
     The child is registered once in ``async_setup_entry``; building it from the
     same helper here keeps an entity and its registry entry in agreement. The

@@ -106,6 +106,14 @@ Here is a detailed **CHANGELOG** summarizing the refactoring from the original Y
 
 # Changelog
 
+## [2.4.3] - Zone sensors are created again
+
+`2.4.0`-`2.4.2` built the *Crow Alarm Sensors* child device without the `parent_device_id`
+constructor argument, which Home Assistant 2026.12 requires, so **no zone binary sensor was added**
+(`ChildDeviceInfo.__init__() missing 1 required keyword-only argument: 'parent_device_id'`). The parent
+id now goes into the constructor, the helper falls back to a top-level device when there is no parent,
+and the contract harness mirrors the strict signature so this cannot regress. No configuration change.
+
 ## [2.4.2] - Terminology and CI cleanup
 
 The docs now call the store the **Marketplace** (Home Assistant's own integration store); the

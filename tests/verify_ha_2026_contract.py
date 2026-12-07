@@ -159,11 +159,23 @@ class DeviceInfo:
         return getattr(self, key, None) is not None
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(kw_only=True)
 class ChildDeviceInfo:
-    identifiers: set = dataclasses.field(default_factory=set)
+    """Mirror of the 2026.12 ChildDeviceInfo dataclass.
+
+    The real one declares ``identifiers`` and ``parent_device_id`` as required
+    keyword-only fields (the rest default to ``Undefined``). Keeping that
+    strictness here is the point: 2.4.2 built the child without
+    ``parent_device_id``, which raises ``TypeError`` on the real class and cost
+    every zone entity, while a lenient stub stayed green.
+    """
+
+    identifiers: set
+    parent_device_id: str
     name: str | None = None
-    parent_device_id: str | None = None
+    suggested_area: str | None = None
+    translation_key: str | None = None
+    translation_placeholders: dict | None = None
 
     def get(self, key, default=None):
         return getattr(self, key, default)
@@ -697,6 +709,27 @@ async def main() -> None:
         isinstance(child_info, ChildDeviceInfo)
         and child_info.parent_device_id == hub_id,
         str(child_info),
+    )
+
+    # The parent id has to go into the ChildDeviceInfo constructor: the real class
+    # in Home Assistant 2026.12 declares it as a required keyword-only field, so
+    # building the child first and assigning the attribute afterwards raises
+    # TypeError and every zone entity is dropped (the 2.4.2 regression).
+    zone_info_from_entity = binary_sensor.zone_device_info(entry.runtime_data)
+    check(
+        "zone_device_info passes the parent id to the constructor",
+        isinstance(zone_info_from_entity, ChildDeviceInfo)
+        and zone_info_from_entity.parent_device_id == hub_id,
+        str(zone_info_from_entity),
+    )
+    fallback_info = binary_sensor.zone_device_info(
+        types.SimpleNamespace(device_id=None)
+    )
+    check(
+        "zone_device_info falls back to a main device without a parent id",
+        not isinstance(fallback_info, ChildDeviceInfo)
+        and bool(fallback_info.identifiers),
+        str(fallback_info),
     )
 
     # ---------------------------------------------------------------- #

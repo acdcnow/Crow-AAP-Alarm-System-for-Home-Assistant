@@ -2,7 +2,7 @@
 
 **Project:** Crow/AAP Alarm IP Module for Home Assistant
 **Integration domain:** `crowipmodule`
-**Branch:** `master` · **Version:** `2.4.0` · **Status:** released
+**Branch:** `master` · **Version:** `2.4.3` · **Status:** released
 **Last updated:** 2026-12-01
 
 This document specifies **how** the integration is built: modules, signatures, data shapes,
@@ -418,7 +418,7 @@ class CrowRuntimeData:
 def configuration_url(host: str | None) -> str | None
 def build_device_info(*, name, host=None, identifier=IDENTIFIER_HUB,
                       model=MODEL_IP_MODULE, sw_version=None) -> DeviceInfo
-def build_zone_device_info(*, name, parent_device_id=None) -> ChildDeviceInfo
+def build_zone_device_info(*, name, parent_device_id) -> ChildDeviceInfo | DeviceInfo
 ```
 
 `configuration_url()` accepts `192.168.1.50`, `crow.local` or a full `https://…` URL and returns a
@@ -428,8 +428,11 @@ aborted device registration outright.
 
 `build_device_info()` returns a real `DeviceInfo` dataclass for the hub, always using the shared
 `MANUFACTURER` and identifier constants. `build_zone_device_info()` returns a `ChildDeviceInfo` whose
-`parent_device_id` is the hub's registry id. **Every device-info call site uses one of the two** — see
-§7.0.
+`parent_device_id` is the hub's registry id. `parent_device_id` is a **required keyword-only argument of
+the `ChildDeviceInfo` constructor** in Home Assistant 2026.12 - assigning it after construction raises
+`TypeError` and the entity is dropped, which is what broke `2.4.0`-`2.4.2`. Without a parent id the
+helper returns a top-level `DeviceInfo` instead, so the zone entities still exist. **Every device-info
+call site uses one of the two** — see §7.0.
 `entity.py` holds `CrowConnectionEntity`, the mixin every platform base class mixes in first
 (`class CrowBaseEntity(CrowConnectionEntity, BinarySensorEntity)`):
 

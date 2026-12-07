@@ -12,7 +12,7 @@ one binary sensor per zone, switches for the board outputs, and buttons for the 
 No cloud, no YAML, no external Python package: the protocol driver is vendored inside
 `custom_components/crowipmodule/pycrowipmodule/` and ships with the integration.
 
-* Current release: **2.4.2**
+* Current release: **2.4.3**
 * Requires **Home Assistant 2026.12.0** or newer (Python 3.14.2+)
 * Developed against panel firmware `Ver 2.10.3628 2017 Oct 20 09:48:43`
 
@@ -20,13 +20,17 @@ No cloud, no YAML, no external Python package: the protocol driver is vendored i
 
 | Home Assistant | Use this version | Note |
 | --- | --- | --- |
-| 2026.12 and newer | **2.4.2** | current release |
+| 2026.12 and newer | **2.4.3** | current release |
 | 2026.10 - 2026.11 | **2.2.1** | same driver fixes, without the 2026.12 requirement |
 | 2026.9 | **2.1.4** | last release for the older device registry API |
 
 Do not run `2.2.0`. That tag was moved after release without a version bump, so the Marketplace can
-still hand out a build with the connection bugs. `2.2.1`, `2.4.0`, `2.4.1` and `2.4.2` all contain
-the fix; `2.4.1` only corrected the `manifest.json` key order and `2.4.2` is documentation and CI.
+still hand out a build with the connection bugs. `2.2.1` and every release from `2.4.3` on contain the
+fix.
+
+Do not run `2.4.0`, `2.4.1` or `2.4.2` either: they build the zone device with the wrong
+`ChildDeviceInfo` signature, so **no zone binary sensor is created** on Home Assistant 2026.12. `2.4.3`
+is that code with the fix.
 
 ## Requirements
 

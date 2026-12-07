@@ -3,7 +3,7 @@
 **Project:** Crow/AAP Alarm IP Module for Home Assistant
 **Integration domain:** `crowipmodule`
 **Branch:** `master`
-**Version:** `2.4.0`
+**Version:** `2.4.3`
 **Status:** Released
 **Last updated:** 2026-12-01
 
@@ -445,7 +445,7 @@ Verified against the real 2026.12 sources; each row is asserted by
 ```
 <config>/custom_components/crowipmodule/
 ```
-Installed by the Marketplace from GitHub release archive `2.4.1` (or the branch), or copied manually.
+Installed by the Marketplace from GitHub release archive `2.4.3` (or the branch), or copied manually.
 Home Assistant imports the package at startup; the config entry lives in
 `.storage/core.config_entries`, not in YAML. Per-entry runtime objects are constructed at setup and
 released at unload.
