@@ -2,8 +2,8 @@
 
 **Project:** Crow/AAP Alarm IP Module for Home Assistant
 **Integration domain:** `crowipmodule`
-**Branch:** `master` · **Version:** `2.2.0` · **Status:** released
-**Last updated:** 2026-10-14
+**Branch:** `master` · **Version:** `2.4.0` · **Status:** released
+**Last updated:** 2026-12-01
 
 This document specifies **how** the integration is built: modules, signatures, data shapes,
 protocol tables and per-entity contracts. Read the [ACD](ACD.md) first for the architectural
@@ -410,13 +410,15 @@ types, counts) take effect immediately.
 @dataclass
 class CrowRuntimeData:
     controller: CrowIPAlarmPanel
+    entry_id: str | None = None
     device_id: str | None = None
+    zone_device_id: str | None = None
     firmware: str | None = None
 
 def configuration_url(host: str | None) -> str | None
 def build_device_info(*, name, host=None, identifier=IDENTIFIER_HUB,
-                      model=MODEL_IP_MODULE, sw_version=None,
-                      via_device_id=None) -> DeviceInfo
+                      model=MODEL_IP_MODULE, sw_version=None) -> DeviceInfo
+def build_zone_device_info(*, name, parent_device_id=None) -> ChildDeviceInfo
 ```
 
 `configuration_url()` accepts `192.168.1.50`, `crow.local` or a full `https://…` URL and returns a
@@ -424,8 +426,10 @@ value Home Assistant will accept; it returns `None` for empty input, a non-http(
 anything without a hostname. Home Assistant raises `ValueError` for a bad value, which previously
 aborted device registration outright.
 
-`build_device_info()` emits only the keys that have values, always using the shared `MANUFACTURER`
-and identifier constants. **All six device-info call sites use it** — see §7.0.
+`build_device_info()` returns a real `DeviceInfo` dataclass for the hub, always using the shared
+`MANUFACTURER` and identifier constants. `build_zone_device_info()` returns a `ChildDeviceInfo` whose
+`parent_device_id` is the hub's registry id. **Every device-info call site uses one of the two** — see
+§7.0.
 `entity.py` holds `CrowConnectionEntity`, the mixin every platform base class mixes in first
 (`class CrowBaseEntity(CrowConnectionEntity, BinarySensorEntity)`):
 
@@ -439,7 +443,7 @@ and identifier constants. **All six device-info call sites use it** — see §7.
 | Device | Identifier | Model | Linked to hub |
 |---|---|---|---|
 | Crow Alarm System | `crow_alarm_panel` | `IP Module` | — (it is the hub) |
-| Crow Alarm Sensors | `crow_sensors` | `IP Module Zone` | `via_device_id` |
+| Crow Alarm Sensors | `crow_sensors` | `IP Module Zone` | `parent_device_id` (child device) |
 
 **All zone entities live on `Crow Alarm Sensors`.** The zone *type* selects the binary-sensor device
 class (the icon), never the device: Home Assistant links an entity to a device only at first

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from homeassistant.config_entries import ConfigEntry
@@ -14,19 +13,23 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import Event, HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import (
     CONF_FW_DATE,
     CONF_FW_VERSION,
     CONF_KEEP_ALIVE,
+    CONF_ZONES,
     CONFIG_ENTRY_VERSION,
     DEFAULT_FW_DATE,
     DEFAULT_FW_VERSION,
     DEFAULT_KEEPALIVE,
     DEFAULT_TIMEOUT,
     DEVICE_NAME,
+    DEVICE_NAME_ZONE,
+    DOMAIN,
     IDENTIFIER_HUB,
     MODEL_IP_MODULE,
     SIGNAL_AREA_UPDATE,
@@ -36,10 +39,16 @@ from .const import (
     SIGNAL_ZONE_UPDATE,
     normalise_keepalive,
 )
-from .device import CrowRuntimeData, build_device_info
+from .device import CrowRuntimeData, build_device_info, build_zone_device_info
 from .pycrowipmodule import CrowIPAlarmPanel
 
 _LOGGER = logging.getLogger(__name__)
+
+#: Consecutive failed connect attempts before Home Assistant shows a repair.
+CONNECT_FAILURE_REPAIR_THRESHOLD = 5
+
+#: Repair issue id; stable so it can be deleted again on the next connect.
+CONNECTION_LOST_ISSUE_ID = "connection_lost"
 
 PLATFORMS = [
     Platform.ALARM_CONTROL_PANEL,
@@ -49,14 +58,8 @@ PLATFORMS = [
     Platform.SWITCH,
 ]
 
-async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    """Set up the Crow IP Module component."""
-    # All state lives on the config entry (``entry.runtime_data``) instead of
-    # ``hass.data``. The hook is kept so a YAML block is still accepted and can
-    # be picked up by the config flow's import step.
-    return True
 
-async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Migrate a config entry to :data:`CONFIG_ENTRY_VERSION`.
 
     Version 2 normalises ``keepalive_interval``. Entries created before 2.2.0
@@ -66,13 +69,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     picked themselves is only clamped into the supported range.
     """
     if entry.version > CONFIG_ENTRY_VERSION:
-        _LOGGER.error(
-            "Cannot downgrade the Crow IP Module entry %s from version %s to %s",
-            entry.entry_id,
-            entry.version,
-            CONFIG_ENTRY_VERSION,
+        raise ConfigEntryError(
+            f"Cannot downgrade the Crow IP Module entry {entry.entry_id} from "
+            f"version {entry.version} to {CONFIG_ENTRY_VERSION}"
         )
-        return False
 
     if entry.version < CONFIG_ENTRY_VERSION:
         previous = entry.data.get(CONF_KEEP_ALIVE)
@@ -90,9 +90,9 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 previous,
                 new_data[CONF_KEEP_ALIVE],
             )
-    return True
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up Crow IP Module from a config entry."""
     _LOGGER.info("Starting Crow IP Module setup for entry: %s", entry.title)
     
@@ -111,8 +111,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             host, port, "0000", keep_alive, None, connection_timeout
         )
     except Exception as err:  # noqa: BLE001 - surface any constructor problem
-        _LOGGER.error("Failed to initialize CrowIPAlarmPanel object: %s", err)
-        return False
+        raise ConfigEntryError(
+            f"Failed to initialise the CrowIPAlarmPanel object: {err}"
+        ) from err
+
+    zone_options = entry.options.get(CONF_ZONES) or {}
+    controller.zone_areas = {
+        int(zone): int(info.get("area", 1))
+        for zone, info in zone_options.items()
+        if str(zone).isdigit()
+    }
 
     fw_version = entry.data.get(CONF_FW_VERSION, DEFAULT_FW_VERSION)
     fw_date = entry.data.get(CONF_FW_DATE, DEFAULT_FW_DATE)
@@ -139,6 +147,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     def output_updated_callback(data):
         _thread_safe_send(SIGNAL_OUTPUT_UPDATE, data)
 
+    def _async_delete_connection_issue():
+        ir.async_delete_issue(hass, DOMAIN, CONNECTION_LOST_ISSUE_ID)
+
+    def _async_create_connection_issue():
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            CONNECTION_LOST_ISSUE_ID,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=CONNECTION_LOST_ISSUE_ID,
+            translation_placeholders={"host": host, "port": str(port)},
+        )
+
     def connected_callback(data):
         """Called by the client on connect (True) and disconnect (False).
 
@@ -155,11 +177,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             return
 
         _LOGGER.info("Successfully connected to Crow IP Module at %s", host)
+        hass.loop.call_soon_threadsafe(_async_delete_connection_issue)
         _thread_safe_send(SIGNAL_CONNECTION_UPDATE, True)
 
     def connection_fail_callback(_data):
         """A connect attempt failed; the driver keeps retrying on its own."""
         _LOGGER.debug("Connect attempt to %s failed; retrying with backoff.", host)
+
+    def connect_failed_callback(consecutive_failures):
+        """Show one repair issue after a sustained outage."""
+        if consecutive_failures < CONNECT_FAILURE_REPAIR_THRESHOLD:
+            return
+        hass.loop.call_soon_threadsafe(_async_create_connection_issue)
 
     controller.callback_zone_state_change = zones_updated_callback
     controller.callback_area_state_change = areas_updated_callback
@@ -167,14 +196,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     controller.callback_output_state_change = output_updated_callback
     controller.callback_connected = connected_callback
     controller.callback_login_timeout = connection_fail_callback
+    controller.callback_connect_failed = connect_failed_callback
 
-    # Register the main panel before the platforms are set up. The zone
-    # sub-devices link to it through ``via_device_id``, which needs a device id,
-    # so the parent has to exist first.
+    # Register the main panel before the platforms are set up. The zone device is
+    # a child of it, and a child needs its parent to exist first.
     device_registry = dr.async_get(hass)
-    hub_device = device_registry.async_get_or_create(
+    hub_device = device_registry.async_get_or_create_from_info(
         config_entry_id=entry.entry_id,
-        **build_device_info(
+        device_info=build_device_info(
             name=DEVICE_NAME,
             host=host,
             identifier=IDENTIFIER_HUB,
@@ -184,9 +213,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     entry.runtime_data.device_id = hub_device.id
 
-    # Give the panel a moment to release a socket left over from a reload.
-    _LOGGER.debug("Waiting 2s for socket cleanup before start...")
-    await asyncio.sleep(2.0)
+    # Create (or convert) the zone device as a child of the panel in one place,
+    # before any platform runs. Registering it as a main device in the same setup
+    # would conflict with the conversion.
+    try:
+        zone_device = device_registry.async_get_or_create_child_from_info(
+            config_entry_id=entry.entry_id,
+            device_info=build_zone_device_info(
+                name=DEVICE_NAME_ZONE,
+                parent_device_id=hub_device.id,
+            ),
+        )
+        entry.runtime_data.zone_device_id = zone_device.id
+    except Exception as err:  # noqa: BLE001 - entities can still register it
+        _LOGGER.warning(
+            "Could not register the Crow Alarm Sensors child device: %s", err
+        )
 
     _LOGGER.info("Starting CrowIpModule background thread...")
     await hass.async_add_executor_job(controller.start)
@@ -204,16 +246,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Reload the entry so option changes (names, codes, zone types) take effect.
     entry.async_on_unload(entry.add_update_listener(update_listener))
 
-    return True
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
     _LOGGER.info("Unloading Crow IP Module entry: %s", entry.title)
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
-    if (runtime_data := entry.runtime_data) is None:
+    runtime_data = getattr(entry, "runtime_data", None)
+    if runtime_data is None:
         # Setup failed before the controller was created.
-        return unload_ok
+        return
 
     _LOGGER.info("Stopping Crow IP Module connection and releasing socket...")
     try:
@@ -221,11 +263,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     except Exception as err:  # noqa: BLE001 - an unload must not raise
         _LOGGER.error("Error stopping controller during unload: %s", err)
 
-    # Allow the OS and the Crow IP module to release the single TCP socket
-    # before a following setup opens a new connection.
-    _LOGGER.debug("Waiting 2s for TCP socket release...")
-    await asyncio.sleep(2.0)
-    return unload_ok
+    ir.async_delete_issue(hass, DOMAIN, CONNECTION_LOST_ISSUE_ID)
+
 
 async def update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Reload the integration after its options were changed."""

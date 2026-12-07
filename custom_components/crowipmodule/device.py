@@ -6,11 +6,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 
 from .const import (
     DOMAIN,
     IDENTIFIER_HUB,
+    IDENTIFIER_ZONE,
     MANUFACTURER,
     MODEL_IP_MODULE,
 )
@@ -27,9 +28,10 @@ class CrowRuntimeData:
     #: Config entry id of the entry the runtime data belongs to. Used to scope
     #: entity registry lookups to this entry.
     entry_id: str | None = None
-    #: Device registry id of the main panel, used as ``via_device_id`` for the
-    #: zone sub-devices. ``None`` while the hub device has not been registered.
+    #: Device registry id of the main panel. The zone device is a child of it.
     device_id: str | None = None
+    #: Device registry id of the *Crow Alarm Sensors* child device.
+    zone_device_id: str | None = None
     #: Firmware string reported to the device registry, e.g.
     #: ``"Ver 2.10.3628 2017 (Oct 20 09:48:43)"``.
     firmware: str | None = None
@@ -62,24 +64,39 @@ def build_device_info(
     identifier: str = IDENTIFIER_HUB,
     model: str = MODEL_IP_MODULE,
     sw_version: str | None = None,
-    via_device_id: str | None = None,
 ) -> DeviceInfo:
-    """Build the ``DeviceInfo`` for one of the integration's devices.
+    """Build the ``DeviceInfo`` for one of the integration's main devices.
 
-    ``via_device_id`` must be the device registry *id* of an already registered
-    device in the same config entry. The older ``via_device`` identifier tuple
-    is deprecated in Home Assistant and is removed in 2027.8.
+    Home Assistant 2026.11 turned ``DeviceInfo`` into a dataclass; dict-style
+    construction and ``**device_info`` unpacking are deprecated in 2026.12.
     """
-    info: DeviceInfo = {
-        "identifiers": {(DOMAIN, identifier)},
-        "name": name,
-        "manufacturer": MANUFACTURER,
-        "model": model,
-    }
+    info = DeviceInfo(
+        identifiers={(DOMAIN, identifier)},
+        name=name,
+        manufacturer=MANUFACTURER,
+        model=model,
+    )
     if sw_version:
-        info["sw_version"] = sw_version
+        info.sw_version = sw_version
     if url := configuration_url(host):
-        info["configuration_url"] = url
-    if via_device_id:
-        info["via_device_id"] = via_device_id
+        info.configuration_url = url
+    return info
+
+
+def build_zone_device_info(
+    *, name: str, parent_device_id: str | None
+) -> ChildDeviceInfo:
+    """Build the ``ChildDeviceInfo`` of the device all zone entities live on.
+
+    A child device belongs to one physical product, so manufacturer, model and
+    firmware stay on the parent. ``parent_device_id`` links the two in the
+    registry; the older ``via_device_id`` is not used for this relationship any
+    more.
+    """
+    info = ChildDeviceInfo(
+        identifiers={(DOMAIN, IDENTIFIER_ZONE)},
+        name=name,
+    )
+    if parent_device_id:
+        info.parent_device_id = parent_device_id
     return info

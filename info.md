@@ -9,8 +9,9 @@ It communicates directly with the IP module over the local network to provide re
 * **Config Flow:** Fully configurable via the Home Assistant UI (no YAML required). All zones are
   configured in a single step - one name/type pair per zone.
 * **Alarm Control Panel:** Arm (Away/Stay), Disarm, and Trigger panic alarms for up to 2 Areas (Partitions).
-* **Zones:** Binary sensors for up to 16 zones. The **type** you pick (Motion, Door, Window, Smoke, ...)
-  sets the icon and device class of the sensor and is selected from a translated dropdown.
+* **Zones:** Binary sensors for up to 16 zones, each assignable to **Area A or Area B**. The **type**
+  you pick (Motion, Door, Window, Smoke, ...) sets the icon and device class of the sensor and is
+  selected from a translated dropdown.
 * **Outputs:** Control up to 2 switchable outputs (e.g., Garage Door, Gates).
 * **System Status:** Diagnostic sensors for Mains Power, Battery, Tamper, Phone Line, and Dialler status.
 * **Device Registry:** every zone entity lives on the single **Crow Alarm Sensors** device; the panel
@@ -18,14 +19,15 @@ It communicates directly with the IP module over the local network to provide re
   releases (Windows, Doors, Motion, ...) are removed automatically once nothing is registered on them.
 * **Diagnostics:** *Download diagnostics* includes a per-zone report of the configured type and the
   device the entity is really registered on.
-* **Connection handling:** a dropped link is retried once before anything is reported, so a short
-  network blip does not make every entity flap to *Unavailable*. A status dump that reports no change
-  writes no entity state at all.
+* **Connection handling:** a keep-alive probe that gets no answer closes the dead link and
+  reconnects (TCP keep-alive is enabled as a second detector), reconnects use a jittered backoff, a
+  link that heals within one retry is never reported, and a status dump that reports no change writes
+  no entity state at all. A repair issue is raised when the panel stays unreachable.
 * **Dashboard:** a ready-to-use Lovelace dashboard with a standard and an expert view ships in [`dashboards/`](dashboards/README.md).
 
 ## 📋 Requirements
 
-* **Home Assistant:** Version 2026.10.1 or newer.
+* **Home Assistant:** Version 2026.12.0 or newer.
 * **Hardware:** Crow Runner or AAP control panel with an installed IP Module.
 * **Network:** The IP Module must be connected to the same network as Home Assistant.
 
@@ -104,6 +106,31 @@ Outputs 1 & 2 are usually hardware relays on the board. Outputs 3 & 4 are the co
 Here is a detailed **CHANGELOG** summarizing the refactoring from the original YAML-based code to the new Home Assistant 2026-compliant integration.
 
 # Changelog
+
+## [2.4.0] - Reliability, Home Assistant 2026.12.0
+
+Fixes the two things that made the integration feel unreliable: a link that looked alive while the
+panel had stopped answering, and commands that failed without telling anyone.
+
+* **A half-open link is detected.** Every keep-alive `STATUS` probe now has a response deadline. If
+  the module sends nothing at all after a probe, the socket is closed and reconnected instead of
+  being reported as *connected* forever. TCP keep-alive is enabled on the socket as a second detector.
+* **Reconnects back off** (jittered, 2 s to 30 s) instead of hammering a panel that is rebooting, and
+  a link that was up for a while is retried immediately - at most twice.
+* **A failed command raises an error** instead of doing nothing, and an output switch reports the
+  state the panel echoed, never an optimistic guess.
+* **Multiple zones in alarm are tracked per area**: restoring one zone no longer makes the panel
+  report *disarmed* while another zone is still in alarm.
+* **A zone can be mapped to Area A or Area B**; unmapped zones stay on Area A, so no reconfiguration
+  is needed.
+* **The System Status sensor reports *Alarm*** during an alarm instead of sitting on *Ready*.
+* **User codes are redacted** in every log line (`KEYS ****E`).
+* **Entity names are translated**, the zone device is a real child device of the panel, and a
+  **repair issue** is raised when the panel stays unreachable.
+* **Minimum Home Assistant is now 2026.12.0**; the integration uses the 2026.12 device-registry API.
+
+⚠️ If you are on `2.2.0` you may be running the broken build: the `2.2.0` tag was moved after release
+without a version bump, so HACS never offered the fix. `2.4.0` gives the fixed code its own version.
 
 ## [2.2.0] - Connection handling, Home Assistant 2026.10.1
 

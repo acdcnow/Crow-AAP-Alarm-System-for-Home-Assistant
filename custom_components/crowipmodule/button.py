@@ -8,11 +8,12 @@ from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DEVICE_NAME, SIGNAL_CONNECTION_UPDATE
+from .const import DEVICE_NAME, DOMAIN, SIGNAL_CONNECTION_UPDATE
 from .device import CrowRuntimeData, build_device_info
 from .entity import CrowConnectionEntity
 
@@ -30,8 +31,8 @@ async def async_setup_entry(
 
     entities = [
         CrowChimeButton(runtime_data, host),
-        CrowRelayButton(runtime_data, host, 1, "Relay 1"),
-        CrowRelayButton(runtime_data, host, 2, "Relay 2"),
+        CrowRelayButton(runtime_data, host, 1),
+        CrowRelayButton(runtime_data, host, 2),
     ]
     async_add_entities(entities)
 
@@ -64,29 +65,37 @@ class CrowChimeButton(CrowBaseButton):
 
     def __init__(self, runtime_data, host) -> None:
         super().__init__(runtime_data, host)
-        self._attr_name = "Toggle Chime"
+        self._attr_translation_key = "toggle_chime"
         self._attr_unique_id = "crow_toggle_chime"
 
     async def async_press(self) -> None:
         _LOGGER.info("Toggling chime")
-        try:
-            self._controller.toggle_chime()
-        except Exception as e:  # noqa: BLE001
-            _LOGGER.error("Error toggling chime: %s", e)
+        ok = await self.hass.async_add_executor_job(self._controller.toggle_chime)
+        if not ok:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"command": "chime"},
+            )
 
 
 class CrowRelayButton(CrowBaseButton):
     _attr_icon = "mdi:electric-switch"
 
-    def __init__(self, runtime_data, host, relay_no, name) -> None:
+    def __init__(self, runtime_data, host, relay_no) -> None:
         super().__init__(runtime_data, host)
         self._relay_no = relay_no
-        self._attr_name = name
+        self._attr_translation_key = f"relay_{relay_no}"
         self._attr_unique_id = f"crow_relay_{relay_no}"
 
     async def async_press(self) -> None:
         _LOGGER.info("Activating relay %s", self._relay_no)
-        try:
-            self._controller.relay_on(self._relay_no)
-        except Exception as e:  # noqa: BLE001
-            _LOGGER.error("Error activating relay %s: %s", self._relay_no, e)
+        ok = await self.hass.async_add_executor_job(
+            self._controller.relay_on, self._relay_no
+        )
+        if not ok:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"command": f"relay {self._relay_no}"},
+            )

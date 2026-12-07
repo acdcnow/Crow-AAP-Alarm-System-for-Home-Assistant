@@ -64,6 +64,17 @@ def _zone_registry_report(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, 
     return report
 
 
+def _json_safe(value: Any) -> Any:
+    """Convert internal state (sets) into something diagnostics can serialise."""
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, set):
+        return sorted(value)
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
@@ -91,11 +102,14 @@ async def async_get_config_entry_diagnostics(
     if controller is not None:
         data["connected"] = controller.connected
         data["socket_connected"] = controller.is_connected
-        data["state"] = {
-            "system": controller.system_state,
-            "areas": controller.area_state,
-            "zones": controller.zone_state,
-            "outputs": controller.output_state,
-        }
+        data["transport"] = controller.client_diagnostics
+        data["state"] = _json_safe(
+            {
+                "system": controller.system_state,
+                "areas": controller.area_state,
+                "zones": controller.zone_state,
+                "outputs": controller.output_state,
+            }
+        )
 
     return data

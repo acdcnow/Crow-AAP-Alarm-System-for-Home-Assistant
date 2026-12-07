@@ -9,6 +9,7 @@ Usage (from the "sync check" folder, with a real Python interpreter):
 
 Exit code 0 = all tests passed, 1 = one or more failures.
 """
+import logging
 import os
 import socket
 import sys
@@ -257,6 +258,222 @@ def test_connection_state():
           str(dead._reconnect_delay))
 
 
+class _LogCapture(logging.Handler):
+    """Collects log records so tests can assert on what was (not) logged."""
+
+    def __init__(self):
+        super().__init__()
+        self.records = []
+
+    def emit(self, record):
+        self.records.append(record)
+
+    def messages(self):
+        return [record.getMessage() for record in self.records]
+
+    def close(self):
+        logging.getLogger().removeHandler(self)
+        super().close()
+
+
+class _SilentSocket:
+    """A peer that never sends a byte, then reports a hard socket error.
+
+    ``payload`` is delivered on the first ``recv`` so a test can simulate "the
+    panel answered, then went quiet". After ``timeouts`` idle reads the socket
+    raises ``OSError`` so ``_listen_loop`` always terminates.
+    """
+
+    def __init__(self, payload=b"", timeouts=3):
+        self.payload = payload
+        self.timeouts = timeouts
+        self.closed = False
+        self.shutdown_called = False
+
+    def recv(self, bufsize):
+        if self.payload:
+            data, self.payload = self.payload, b""
+            return data
+        if self.timeouts <= 0:
+            raise OSError("peer reset")
+        self.timeouts -= 1
+        raise socket.timeout("timed out")
+
+    def shutdown(self, how):
+        self.shutdown_called = True
+
+    def close(self):
+        self.closed = True
+
+
+def test_watchdog():
+    print("\n== Half-open link watchdog ==")
+    capture = _LogCapture()
+    logging.getLogger().addHandler(capture)
+    try:
+        # The panel stopped answering after the STATUS probe: the socket still
+        # looks open, so only the watchdog can notice.
+        panel = CrowIPAlarmPanel("127.0.0.1", 5002, "0000", 30, None, 5)
+        client = CrowIPModuleClient(panel)
+        sock = _SilentSocket()
+        client._socket = sock
+        client._is_connected = True
+        client._running = True
+        now = time.monotonic()
+        client._last_rx = now - 60.0
+        client._probe_sent_at = now - (client.probe_timeout + 1.0)
+
+        started = time.monotonic()
+        client._listen_loop()
+        elapsed = time.monotonic() - started
+
+        check("a dead peer is dropped instead of reported healthy",
+              client._is_connected is False)
+        check("the dead socket is closed", sock.closed and sock.shutdown_called)
+        check("the watchdog does not wait for the socket timeout",
+              elapsed < 1.0, f"{elapsed:.2f}s")
+        check("the probe timestamp is cleared", client._probe_sent_at is None)
+        check(
+            "the drop is logged once as a missing probe reply",
+            sum("No response from Crow IP Module" in m for m in capture.messages()) == 1,
+            str(capture.messages()),
+        )
+
+        # A panel that answers after the probe is only slow, not gone: the
+        # watchdog must not tear the link down.
+        capture.records.clear()
+        panel = CrowIPAlarmPanel("127.0.0.1", 5002, "0000", 30, None, 5)
+        client = CrowIPModuleClient(panel)
+        sock = _SilentSocket(payload=b"MR\r\n")
+        client._socket = sock
+        client._is_connected = True
+        client._running = True
+        now = time.monotonic()
+        client._probe_sent_at = now - (client.probe_timeout + 1.0)
+        client._last_rx = now - 120.0
+        client._listen_loop()
+        check(
+            "a probe answered late is not treated as a dead link",
+            not any("No response from Crow IP Module" in m for m in capture.messages()),
+            str(capture.messages()),
+        )
+    finally:
+        capture.close()
+
+
+def test_multi_zone_alarm():
+    print("\n== Multiple zones in alarm ==")
+    panel = CrowIPAlarmPanel("127.0.0.1", 5002, "0000", 30, None, 5)
+    client = CrowIPModuleClient(panel)
+
+    client._dispatch_line("ZA1")
+    client._dispatch_line("ZA2")
+    area = panel.area_state[1]["status"]
+    check("two alarmed zones keep the area in alarm", area["alarm"] is True)
+    check("both zones are tracked", area["alarm_zones"] == {1, 2}, str(area["alarm_zones"]))
+
+    client._dispatch_line("ZR1")
+    check("restoring one of two zones keeps the alarm",
+          area["alarm"] is True, str(area["alarm_zones"]))
+    check("the remaining zone stays reported", area["alarm_zone"] == "2",
+          str(area["alarm_zone"]))
+
+    client._dispatch_line("ZR2")
+    check("the area clears only when the last zone restores", area["alarm"] is False)
+    check("no stale alarm zone is left behind",
+          area["alarm_zones"] == set() and area["alarm_zone"] == "",
+          f"{area['alarm_zones']} / {area['alarm_zone']!r}")
+
+
+def test_zone_area_mapping():
+    print("\n== Zone -> area mapping ==")
+    panel = CrowIPAlarmPanel("127.0.0.1", 5002, "0000", 30, None, 5)
+    panel.zone_areas = {7: 2}
+    client = CrowIPModuleClient(panel)
+
+    check("a mapped zone resolves to its area", panel.zone_area(7) == 2)
+    check("an unmapped zone defaults to Area A", panel.zone_area(3) == 1)
+
+    client._dispatch_line("ZA7")
+    check("a zone in Area B alarms Area B", panel.area_state[2]["status"]["alarm"] is True)
+    check("a zone in Area B leaves Area A alone",
+          panel.area_state[1]["status"]["alarm"] is False)
+    client._dispatch_line("ZR7")
+    check("Area B clears when its zone restores",
+          panel.area_state[2]["status"]["alarm"] is False)
+
+    panel.zone_areas = {7: 1}
+    check("remapping a zone moves it back to Area A", panel.zone_area(7) == 1)
+    panel.zone_areas = {7: 9}
+    check("an out-of-range area falls back to Area A", panel.zone_area(7) == 1)
+
+
+def test_redaction_and_parsing():
+    print("\n== Secret redaction + strict parsing ==")
+    capture = _LogCapture()
+    logging.getLogger().addHandler(capture)
+    try:
+        panel = CrowIPAlarmPanel("127.0.0.1", 5002, "0000", 30, None, 5)
+        client = CrowIPModuleClient(panel)
+        client._is_connected = False
+
+        check("a command while disconnected fails loud", client.send_data("KEYS 1234E") is False)
+        check("send_data never reports success without a socket",
+              client.send_data("STATUS ") is False)
+        logged = " ".join(capture.messages())
+        check("the user code never reaches the log", "1234" not in logged, logged)
+        check("the redacted command is still recognisable", "KEYS ****E" in logged, logged)
+
+        client._last_command_at = None
+        check("_redact_command keeps the terminator",              client._redact_command("KEYS 9876E") == "KEYS ****E",
+              client._redact_command("KEYS 9876E"))
+        check("_redact_command leaves other commands intact",
+              client._redact_command("STATUS ") == "STATUS ")
+
+        parsed = client._parse_line("ZBY10")
+        check("ZBY10 parses as a bypass of zone 10",
+              parsed.get("attribute") == "bypass" and parsed.get("data") == "10", str(parsed))
+        check("a line with trailing junk is not parsed",
+              client._parse_line("ZA1X") == {}, str(client._parse_line("ZA1X")))
+        before = client._unhandled_lines
+        client._parse_line("NOT A CROW LINE")
+        check("unknown lines are counted for diagnostics",
+              client._unhandled_lines == before + 1, str(client._unhandled_lines))
+        check("diagnostics exposes the counters",
+              client.diagnostics["unhandled_lines"] == client._unhandled_lines)
+    finally:
+        capture.close()
+
+
+def test_command_spacing():
+    print("\n== Command spacing + disconnect handling ==")
+    panel = CrowIPAlarmPanel("127.0.0.1", 5002, "0000", 30, None, 5)
+    client = CrowIPModuleClient(panel)
+    check("commands are refused while disconnected", client.arm_away() is False)
+    check("a refused command leaves the panel facade honest",
+          panel.arm_away() is False and panel.is_connected is False)
+
+    stamps = []
+
+    class _RecordingSocket:
+        def sendall(self, payload):
+            stamps.append(time.monotonic())
+
+        def shutdown(self, how):
+            pass
+
+        def close(self):
+            pass
+
+    client._socket = _RecordingSocket()
+    client._is_connected = True
+    client._last_command_at = None
+    client.send_data("STATUS ")
+    client.send_data("STATUS ")
+    gap = stamps[1] - stamps[0]
+    check("two commands are spaced on the wire", gap >= 0.2, f"{gap:.3f}s")
+
+
 def test_keepalive_bounds():
     print("\n== Keep-alive bounds ==")
     low = CrowIPAlarmPanel("127.0.0.1", 5002, "0000", 0, None, 5)
@@ -325,6 +542,11 @@ if __name__ == "__main__":
     test_parsing()
     test_change_only_dispatch()
     test_connection_state()
+    test_watchdog()
+    test_multi_zone_alarm()
+    test_zone_area_mapping()
+    test_redaction_and_parsing()
+    test_command_spacing()
     test_keepalive_bounds()
     test_loopback()
 

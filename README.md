@@ -8,35 +8,41 @@ This is a custom integration for **Home Assistant** to control **Crow Runner**, 
 
 Unlike previous solutions, this integration uses a **direct local TCP implementation** (the driver is vendored inside the integration, so no external Python dependency is installed) to ensure robust connection handling, specific command sequences (`Code` -> `Command` -> `Enter`), and accurate status parsing.
 
-> **Current release: `2.2.0`.** Targets Home Assistant 2026.10.1.
-> Users still on Home Assistant 2026.9 should stay on `2.1.4`.
+> **Current release: `2.4.0`.** Targets Home Assistant 2026.12.0.
+> Users still on Home Assistant 2026.9 should stay on `2.1.4`; installs on
+> 2026.10 or 2026.11 should move to **`2.2.1`**, which carries the same
+> connection fixes as `2.4.0` without the 2026.12 requirement.
 >
-> `2.2.0` fixes the connection handling that made the integration flap between
-> *Unavailable* and *connected* and wrote far more state than necessary:
+> `2.4.0` is the reliability release. It fixes the two things that made the
+> integration feel unreliable: a link that looked alive while the panel had
+> stopped answering, and commands that failed without telling anyone.
 >
-> * a link that drops and recovers within one reconnect is **never reported** - no
->   `unavailable` / `available` pair, no entity rewrite;
-> * a `STATUS` dump that reports a value the panel already has is **not forwarded**
->   any more, so a probe that changes nothing writes nothing;
-> * the keep-alive default is the panel driver's own **30 s** instead of 300 s
->   (entries created earlier are migrated; a value you chose yourself is kept);
-> * a keep-alive outside a usable range can no longer be configured or stored.
+> * a keep-alive `STATUS` that gets **no answer at all** now closes the socket and
+>   reconnects - a half-open link can no longer report *connected* forever;
+> * TCP keep-alive is enabled on the socket, and reconnects use a **jittered
+>   backoff** (2 s to 30 s) instead of hammering a panel that is rebooting;
+> * a failed command raises a translated error instead of silently doing nothing,
+>   and an output switch reports what the panel echoed, never an optimistic guess;
+> * **multiple zones in alarm** are tracked per area, so restoring one zone no
+>   longer makes the panel report *disarmed* while another zone is still in alarm;
+> * a zone can be mapped to **Area A or Area B** (unmapped zones stay on Area A);
+> * the **System Status** sensor reports *Alarm* during an alarm instead of sitting
+>   on *Ready*;
+> * user codes are **redacted** in every log line (`KEYS ****E`);
+> * entity names are **translated**, the zone device is a real child device of the
+>   panel, and a **repair issue** is raised when the panel stays unreachable.
 >
-> It also moves the minimum Home Assistant to **2026.10.1** and adopts the entity
-> lifecycle hook introduced in 2026.10. Everything from the earlier `2.2.0` build is
-> included - the single *Crow Alarm Sensors* device, the retired per-type devices,
-> the untouched entity ids and the arm-sequence option.
->
-> ⚠️ The `2.2.0` tag now points at this build, so an installation that still runs the
-> earlier `2.2.0` build sees the same version number and HACS will not offer an
-> update - use *Redownload* in HACS, or reinstall the integration. Installations on
-> `2.2.0b1` are updated normally.
+> ⚠️ **If you are on `2.2.0` you may be running the broken build.** The `2.2.0` tag
+> was moved after release without a version bump, so HACS never offered the fix.
+> `2.2.1` is that fixed build under a version HACS will offer, and `2.4.0` adds the
+> reliability work on top. See
+> [Version history correction](CHANGELOG.md#240---2026-12-07).
 >
 > The `2.1.0-beta.*`, `2.2.0-beta.1` and `2.2.0b1` pre-releases are superseded.
 
 ## ✅ Requirements
 
-* **Home Assistant 2026.10.1 or newer** (Home Assistant 2026.9 requires Python 3.14.2+).
+* **Home Assistant 2026.12.0 or newer** (Python 3.14.2+).
 * A Crow Runner 8/16 or AAP ESL-2 board with the IP Module / APP POD.
 * The panel must speak the ASCII line protocol on TCP port `5002` (the default).
 

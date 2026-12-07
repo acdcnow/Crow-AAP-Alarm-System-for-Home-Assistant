@@ -14,6 +14,7 @@ Run:  python tests/verify_ha_2026_contract.py
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import enum
 import pathlib
 import re
@@ -103,41 +104,90 @@ class ConfigEntry:
 
 ha_ce.ConfigEntry = ConfigEntry
 
+# --- homeassistant.exceptions ----------------------------------------------- #
+ha_exc = mod("homeassistant.exceptions")
+
+
+class ConfigEntryError(Exception):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args)
+
+
+class HomeAssistantError(Exception):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args)
+        self.translation_domain = kwargs.get("translation_domain")
+        self.translation_key = kwargs.get("translation_key")
+        self.translation_placeholders = kwargs.get("translation_placeholders")
+
+
+ha_exc.ConfigEntryError = ConfigEntryError
+ha_exc.HomeAssistantError = HomeAssistantError
+ha.exceptions = ha_exc
+
+# --- homeassistant.helpers.issue_registry ----------------------------------- #
+ir = mod("homeassistant.helpers.issue_registry")
+ir.IssueSeverity = types.SimpleNamespace(WARNING="warning", ERROR="error")
+ir.async_create_issue = lambda *args, **kwargs: None
+ir.async_delete_issue = lambda *args, **kwargs: None
+ha_helpers.issue_registry = ir
+
 # --- homeassistant.helpers.device_registry ---------------------------------- #
 dr = mod("homeassistant.helpers.device_registry")
 
 
-class DeviceInfo(TypedDict, total=False):
-    """Verbatim HA 2026.10 DeviceInfo contract."""
+@dataclasses.dataclass
+class DeviceInfo:
+    """Mirror of the 2026.12 DeviceInfo dataclass (attribute access only)."""
 
-    configuration_url: str | None
-    connections: set[tuple[str, str]]
-    entry_type: str | None
-    identifiers: set[tuple[str, str]]
-    manufacturer: str | None
-    model: str | None
-    model_id: str | None
-    name: str | None
-    serial_number: str | None
-    suggested_area: str | None
-    sw_version: str | None
-    hw_version: str | None
-    translation_key: str | None
-    translation_placeholders: dict[str, str] | None
-    via_device_id: str
+    identifiers: set = dataclasses.field(default_factory=set)
+    name: str | None = None
+    manufacturer: str | None = None
+    model: str | None = None
+    sw_version: str | None = None
+    configuration_url: str | None = None
+    via_device_id: str | None = None
+
+    # The harness reads fields like a mapping; the integration uses attributes.
+    def get(self, key, default=None):
+        return getattr(self, key, default)
+
+    def __getitem__(self, key):
+        return getattr(self, key)
+
+    def __contains__(self, key):
+        return getattr(self, key, None) is not None
+
+
+@dataclasses.dataclass
+class ChildDeviceInfo:
+    identifiers: set = dataclasses.field(default_factory=set)
+    name: str | None = None
+    parent_device_id: str | None = None
+
+    def get(self, key, default=None):
+        return getattr(self, key, default)
+
+    def __getitem__(self, key):
+        return getattr(self, key)
+
+    def __contains__(self, key):
+        return getattr(self, key, None) is not None
 
 
 class FakeDeviceEntry:
-    def __init__(self, device_id: str, fields: dict) -> None:
+    def __init__(self, device_id: str, info) -> None:
         self.id = device_id
-        self.fields = fields
-        self.name = fields.get("name")
+        self.info = info
+        self.name = info.name
         self.name_by_user = None
-        self.identifiers = fields.get("identifiers") or set()
+        self.identifiers = info.identifiers
+        self.is_child = isinstance(info, ChildDeviceInfo)
+        self.parent_device_id = getattr(info, "parent_device_id", None)
 
 
 class FakeDeviceRegistry:
-    """Mimics DeviceRegistry.async_get_or_create for the calls we make."""
+    """Mimics the 2026.12 registry creation/child-conversion calls."""
 
     def __init__(self) -> None:
         self.entries: dict[tuple[str, str], FakeDeviceEntry] = {}
@@ -145,29 +195,46 @@ class FakeDeviceRegistry:
         self.removed: list[str] = []
         self._counter = 0
 
-    def async_get_or_create(self, *, config_entry_id: str, **kwargs):
+    def _create(self, config_entry_id: str, info):
         # HA raises ValueError for a bad configuration_url - mirror that.
-        url = kwargs.get("configuration_url")
+        url = getattr(info, "configuration_url", None)
         if url is not None:
             from urllib.parse import urlparse
 
             parsed = urlparse(url)
             if parsed.scheme not in ("http", "https", "homeassistant") or not parsed.hostname:
                 raise ValueError(f"invalid configuration_url '{url}'")
-        if "via_device" in kwargs:
+        if getattr(info, "via_device", None):
             raise ValueError("via_device must not be used")
-        identifiers = kwargs["identifiers"]
+        identifiers = info.identifiers
         key = next(iter(identifiers))
         if key not in self.entries:
             self._counter += 1
-            self.entries[key] = FakeDeviceEntry(f"device{self._counter}", kwargs)
-            self.created.append({"id": self.entries[key].id, "config_entry_id": config_entry_id, **kwargs})
+            self.entries[key] = FakeDeviceEntry(f"device{self._counter}", info)
+            self.created.append(
+                {"id": self.entries[key].id, "config_entry_id": config_entry_id, "info": info}
+            )
+        else:
+            entry = self.entries[key]
+            entry.info = info
+            entry.name = info.name
+            entry.identifiers = info.identifiers
         return self.entries[key]
+
+    def async_get_or_create_from_info(self, *, config_entry_id: str, device_info):
+        return self._create(config_entry_id, device_info)
+
+    def async_get_or_create_child_from_info(self, *, config_entry_id: str, device_info):
+        entry = self._create(config_entry_id, device_info)
+        entry.info = device_info
+        entry.is_child = True
+        entry.parent_device_id = device_info.parent_device_id
+        return entry
 
     def async_update_device(self, device_id, *, name=..., **kwargs):
         entry = next(e for e in self.entries.values() if e.id == device_id)
         if name is not ...:
-            entry.fields["name"] = name
+            entry.info.name = name
             entry.name = name
         return entry
 
@@ -189,6 +256,7 @@ class FakeDeviceRegistry:
 
 REGISTRY = FakeDeviceRegistry()
 dr.DeviceInfo = DeviceInfo
+dr.ChildDeviceInfo = ChildDeviceInfo
 dr.async_get = lambda hass: REGISTRY
 ha_helpers.device_registry = dr
 
@@ -317,6 +385,8 @@ class Entity:
     _attr_entity_category = None
     _attr_available = True
     _attr_device_info = None
+    _attr_translation_key: str | None = None
+    _attr_translation_placeholders: dict[str, str] | None = None
 
     hass = None
     entity_id = "test.entity"
@@ -346,6 +416,14 @@ class Entity:
     @property
     def name(self) -> str | None:
         return self._attr_name
+
+    @property
+    def translation_key(self) -> str | None:
+        return self._attr_translation_key
+
+    @property
+    def translation_placeholders(self) -> dict[str, str] | None:
+        return self._attr_translation_placeholders
 
     @property
     def icon(self) -> str | None:
@@ -480,6 +558,25 @@ from custom_components.crowipmodule import (  # noqa: E402
 # --------------------------------------------------------------------------- #
 # Fake hass / entry
 # --------------------------------------------------------------------------- #
+class NoNetworkClient:
+    """Stands in for the TCP client so setup never touches a real socket."""
+
+    is_connected = False
+    connected = False
+
+    def __init__(self, panel, event_loop=None) -> None:
+        self.panel = panel
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+
+alarm_control_panel.CrowIPModuleClient = NoNetworkClient
+
+
 class FakeLoop:
     def call_soon_threadsafe(self, func, *args):
         func(*args)
@@ -500,6 +597,10 @@ class FakeConfigEntries:
 
     async def async_unload_platforms(self, entry, platforms):
         return True
+
+    async def async_unload_platforms_or_raise(self, entry, platforms):
+        if not await self.async_unload_platforms(entry, platforms):
+            raise ConfigEntryError("unload failed")
 
     async def async_reload(self, entry_id):
         return True
@@ -570,24 +671,33 @@ async def main() -> None:
     entry = FakeEntry(DATA, OPTIONS)
 
     print("== Integration setup ==")
-    assert await crow.async_setup_entry(hass, entry) is True
-    check("async_setup_entry returns True", True)
+    assert await crow.async_setup_entry(hass, entry) is None
+    check("async_setup_entry returns None", True)
     check("runtime_data is set", entry.runtime_data is not None)
-    check("hub device registered first", len(REGISTRY.created) == 1)
+    check("hub and child device registered", len(REGISTRY.created) == 2, str(len(REGISTRY.created)))
+    hub_info = REGISTRY.created[0]["info"]
+    child_info = REGISTRY.created[1]["info"]
     check(
         "hub device has no via_device_id",
-        "via_device_id" not in REGISTRY.created[0],
+        getattr(hub_info, "via_device_id", None) is None,
     )
     check(
         "hub configuration_url is valid",
-        REGISTRY.created[0].get("configuration_url") == "http://192.168.1.50",
+        hub_info.configuration_url == "http://192.168.1.50",
     )
     check(
         "hub sw_version carries firmware",
-        REGISTRY.created[0].get("sw_version") == "Ver 2.10.3628 2017 (Oct 20 09:48:43)",
+        hub_info.sw_version == "Ver 2.10.3628 2017 (Oct 20 09:48:43)",
     )
     hub_id = entry.runtime_data.device_id
     check("runtime_data.device_id populated", hub_id == "device1")
+    check("runtime_data.zone_device_id populated", entry.runtime_data.zone_device_id == "device2")
+    check(
+        "the zone device is a child of the hub",
+        isinstance(child_info, ChildDeviceInfo)
+        and child_info.parent_device_id == hub_id,
+        str(child_info),
+    )
 
     # ---------------------------------------------------------------- #
     print("\n== Platform setup ==")
@@ -632,12 +742,13 @@ async def main() -> None:
         ("crow_doors", "Crow Alarm Doors", "door"),
         ("crow_motion", "Crow Alarm Motion", "motion"),
     ):
-        info = binary_sensor.zone_device_info(
-            entry.runtime_data, "192.168.1.50", zone_type
+        info = DeviceInfo(
+            identifiers={(crow_const.DOMAIN, legacy_identifier)},
+            name=legacy_name,
         )
-        info["name"] = legacy_name
-        info["identifiers"] = {(crow_const.DOMAIN, legacy_identifier)}
-        REGISTRY.async_get_or_create(config_entry_id=entry.entry_id, **info)
+        REGISTRY.async_get_or_create_from_info(
+            config_entry_id=entry.entry_id, device_info=info
+        )
 
     # Registry state as it looks for such a user: the door zone 1 is still
     # registered on the windows device, the motion zone on the windows device too.
@@ -687,8 +798,13 @@ async def main() -> None:
         == {(crow_const.DOMAIN, crow_const.IDENTIFIER_ZONE)},
     )
     check(
-        "zone devices carry via_device_id",
-        all(e.device_info.get("via_device_id") == hub_id for e in zones),
+        "zone devices are children of the hub",
+        all(
+            isinstance(e.device_info, ChildDeviceInfo)
+            and e.device_info.parent_device_id == hub_id
+            for e in zones
+        ),
+        str({e._attr_name: getattr(e.device_info, "parent_device_id", None) for e in zones}),
     )
     check(
         "zone device classes are real enum members",
@@ -790,18 +906,30 @@ async def main() -> None:
     # Record the wire commands instead of writing to a (absent) socket. send_keypress
     # already appends the Enter key, so "KEYS 1234E" is "type 1234, press Enter".
     calls: list[str] = []
-    controller.arm_away = lambda: calls.append("ARM")
-    controller.arm_stay = lambda: calls.append("STAY")
-    controller.send_keypress = lambda code: calls.append(f"KEYS {code}E")
-    controller.disarm = lambda code: calls.append(f"DISARM {code}")
+
+    def _record(name: str):
+        def _inner(*args):
+            calls.append(name.format(*args) if args else name)
+            return True
+
+        return _inner
+
+    controller.arm_away = _record("ARM")
+    controller.arm_stay = _record("STAY")
+    controller.send_keypress = _record("KEYS {}E")
+    controller.disarm = _record("DISARM {}")
 
     panel_a, panel_b = collected[0], collected[1]  # area 1 has code 1234, area 2 has none
+    panel_a.hass = hass
+    panel_b.hass = hass
 
     def make_panel(sequence: str, code: str = "1234"):
-        return alarm_control_panel.CrowAlarmPanel(
+        panel = alarm_control_panel.CrowAlarmPanel(
             controller, "192.168.1.50", "entry-1", 1, "House", code, True,
             "Ver 2.10.3628 2017", arm_sequence=sequence,
         )
+        panel.hass = hass
+        return panel
 
     check(
         "panel defaults to command_then_keypad",
@@ -840,8 +968,19 @@ async def main() -> None:
     check("disarm uses the supplied code", calls == ["DISARM 9876"], str(calls))
 
     calls.clear()
-    await panel_b.async_alarm_disarm()
-    check("disarm without any code sends nothing", calls == [], str(calls))
+    try:
+        await panel_b.async_alarm_disarm()
+    except HomeAssistantError as err:
+        disarm_error = err
+    else:
+        disarm_error = None
+    check(
+        "disarm without any code raises code_required",
+        disarm_error is not None
+        and disarm_error.translation_key == "code_required"
+        and calls == [],
+        repr(disarm_error),
+    )
 
     # The platform (not just the constructor) must resolve the configured mode.
     entry.data["arm_sequence"] = "command_only"
@@ -882,19 +1021,40 @@ async def main() -> None:
     await crow_switch.async_setup_entry(hass, entry, collector)
     out = collected[0]
     sent: list[str] = []
-    controller.command_output = lambda num: sent.append(num)
+    controller.command_output = lambda num: sent.append(num) or True
 
-    async def just_return(coro):
-        return coro
-
-    out.hass = types.SimpleNamespace(async_add_executor_job=None)
+    out.hass = hass
+    controller.output_state[1]["status"]["open"] = False
     await out.async_turn_on()
     check("turn_on sends OO command for output 1", sent == ["1"])
+    check("turn_on does not optimistically flip state", out.is_on is False)
+
+    # The panel echoes the new state; only then does the entity report ON.
+    controller.output_state[1]["status"]["open"] = True
+    out._update_callback(1)
+    check("is_on follows the panel echo", out.is_on is True)
+
     sent.clear()
     await out.async_turn_on()
-    check("turn_on is idempotent (no repeat command)", sent == [])
+    check("turn_on is idempotent once the panel reports on", sent == [])
+
     await out.async_turn_off()
     check("turn_off sends OO command again", sent == ["1"])
+
+    # A send the driver rejects must surface as a HomeAssistantError.
+    controller.command_output = lambda num: False
+    controller.output_state[1]["status"]["open"] = False
+    try:
+        await out.async_turn_on()
+    except HomeAssistantError as err:
+        output_error = err
+    else:
+        output_error = None
+    check(
+        "a failed output command raises command_failed",
+        output_error is not None and output_error.translation_key == "command_failed",
+        repr(output_error),
+    )
 
     collected.clear()
     await crow_button.async_setup_entry(hass, entry, collector)
@@ -907,6 +1067,65 @@ async def main() -> None:
     collected.clear()
     await crow_sensor.async_setup_entry(hass, entry, collector)
     check("1 system sensor + 2 area sensors", len(collected) == 3)
+
+    status_sensor = next(
+        e for e in collected if type(e).__name__ == "CrowSystemSensor"
+    )
+    areas = controller.area_state
+
+    def reset_areas() -> None:
+        for area in areas.values():
+            for key in ("alarm", "armed", "stay_armed", "exit_delay", "stay_exit_delay"):
+                area["status"][key] = False
+
+    def status_for(**flags) -> str:
+        reset_areas()
+        areas[1]["status"].update(flags)
+        return status_sensor.native_value
+
+    check("system status reports an alarm", status_for(alarm=True) == "ALARM")
+    check("system status reports armed away", status_for(armed=True) == "Armed Away")
+    check("system status reports armed stay", status_for(stay_armed=True) == "Armed Stay")
+    check("system status reports the exit delay", status_for(exit_delay=True) == "Exit Delay")
+    check(
+        "system status reports the stay exit delay",
+        status_for(stay_exit_delay=True) == "Stay Exit Delay",
+    )
+    reset_areas()
+    controller.system_state["status"]["mains"] = False
+    check(
+        "system status reports a power failure",
+        status_sensor.native_value == "Power Failure",
+        str(status_sensor.native_value),
+    )
+    controller.system_state["status"]["mains"] = True
+    controller.system_state["status"]["battery"] = False
+    check(
+        "system status reports a low battery",
+        status_sensor.native_value == "Low Battery",
+        str(status_sensor.native_value),
+    )
+    controller.system_state["status"]["battery"] = True
+    check(
+        "system status reports ready when nothing is wrong",
+        status_sensor.native_value == "Ready",
+        str(status_sensor.native_value),
+    )
+    check(
+        "the system status sensor is translated",
+        status_sensor.translation_key == "system_status"
+        and status_sensor.unique_id == "crow_system_status_text",
+        str(status_sensor.translation_key),
+    )
+    last_alarm = next(
+        e for e in collected if type(e).__name__ == "CrowAlarmZoneSensor"
+    )
+    check(
+        "the last alarm sensor names its area via a placeholder",
+        last_alarm.translation_key == "last_alarm"
+        and last_alarm.translation_placeholders == {"area": status_sensor._attr_name or "House"},
+        str(last_alarm.translation_placeholders),
+    )
 
     # ---------------------------------------------------------------- #
     print("\n== Diagnostics ==")
@@ -1040,7 +1259,8 @@ async def main() -> None:
     print("\n== Config entry migration ==")
     legacy = FakeEntry(dict(DATA), dict(OPTIONS), version=1)
     check("the legacy entry starts on version 1", legacy.version == 1)
-    assert await crow.async_migrate_entry(hass, legacy) is True
+    assert await crow.async_migrate_entry(hass, legacy) is None
+    check("migration returns None (success)", True)
     check(
         "migration moves the entry to the current version",
         legacy.version == crow_const.CONFIG_ENTRY_VERSION,
@@ -1057,7 +1277,7 @@ async def main() -> None:
     )
 
     custom = FakeEntry({**DATA, "keepalive_interval": 45}, dict(OPTIONS), version=1)
-    assert await crow.async_migrate_entry(hass, custom) is True
+    assert await crow.async_migrate_entry(hass, custom) is None
     check(
         "migration keeps a keep-alive the user picked",
         custom.data["keepalive_interval"] == 45,
@@ -1066,19 +1286,26 @@ async def main() -> None:
 
     current = FakeEntry(dict(DATA), dict(OPTIONS), version=crow_const.CONFIG_ENTRY_VERSION)
     before = dict(current.data)
-    assert await crow.async_migrate_entry(hass, current) is True
+    assert await crow.async_migrate_entry(hass, current) is None
     check("an entry already on the current version is untouched", current.data == before)
 
     future = FakeEntry(dict(DATA), dict(OPTIONS), version=crow_const.CONFIG_ENTRY_VERSION + 1)
+    try:
+        await crow.async_migrate_entry(hass, future)
+    except ConfigEntryError as err:
+        downgrade_error = err
+    else:
+        downgrade_error = None
     check(
-        "a newer entry is refused instead of downgraded",
-        await crow.async_migrate_entry(hass, future) is False,
+        "a newer entry raises instead of being downgraded",
+        downgrade_error is not None,
+        repr(downgrade_error),
     )
 
     # ---------------------------------------------------------------- #
     print("\n== Unload ==")
-    assert await crow.async_unload_entry(hass, entry) is True
-    check("async_unload_entry returns True", True)
+    assert await crow.async_unload_entry(hass, entry) is None
+    check("async_unload_entry returns None (success)", True)
 
 
 if __name__ == "__main__":

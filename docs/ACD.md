@@ -3,9 +3,9 @@
 **Project:** Crow/AAP Alarm IP Module for Home Assistant
 **Integration domain:** `crowipmodule`
 **Branch:** `master`
-**Version:** `2.2.0`
+**Version:** `2.4.0`
 **Status:** Released
-**Last updated:** 2026-10-14
+**Last updated:** 2026-12-01
 
 ---
 
@@ -196,7 +196,8 @@ untyped, unnamespaced, and leaks if a platform fails to unload.
 class CrowRuntimeData:
     controller: CrowIPAlarmPanel
     entry_id: str | None = None    # config entry id, to scope registry lookups
-    device_id: str | None = None   # device registry id of the hub, for via_device_id
+    device_id: str | None = None   # device registry id of the hub
+    zone_device_id: str | None = None  # registry id of the Crow Alarm Sensors child
     firmware: str | None = None    # "<version> (<date>)", for sw_version
 ```
 
@@ -204,24 +205,28 @@ class CrowRuntimeData:
 
 * âœ” Lifetime is tied to the entry; unload cannot leak.
 * âœ” One object carries every shared dependency, so platform setup is a single attribute read.
-* âœ” `device_id` gives the zone sub-devices a valid `via_device_id` (see DEC-5).
+* âœ” `zone_device_id` lets the zone entities report a real child device (see DEC-5).
 * âœ” `entry_id` scopes the entity-registry lookups of the zone alignment (see DEC-7).
 
 ### 5.5 DEC-5 — Register the hub device before forwarding platforms
 
-**Context.** Home Assistant 2026.9 deprecates identifier-tuple `via_device` in `DeviceInfo` and
-**removes it in 2027.8**. Its replacement, `via_device_id`, must be a real device-registry id —
-which only exists after the parent device is registered.
+**Context.** Home Assistant 2026.9 deprecated identifier-tuple `via_device` in `DeviceInfo` and
+removed `via_device_id` in 2026.12 in favour of real child devices. A child device is registered
+through `async_get_or_create_child_from_info()` with a `ChildDeviceInfo` that carries the parent's
+device-registry id — which only exists after the parent device is registered.
 
-**Decision.** `async_setup_entry` registers the hub device itself (via `build_device_info()` and
-`async_get_or_create`), stores `hub_device.id` on the runtime data, and only then calls
-`async_forward_entry_setups`. All entities read `device_info` from the same helper.
+**Decision.** `async_setup_entry` registers the hub device itself (`build_device_info()` +
+`async_get_or_create_from_info`), then registers *Crow Alarm Sensors* as its child
+(`build_zone_device_info()` + `async_get_or_create_child_from_info`) and stores both ids on the
+runtime data, and only then calls `async_forward_entry_setups`. All entities read `device_info` from
+the same helpers.
 
 **Consequences.**
 
-* ✔ No deprecation warning; nothing breaks in 2027.8.
-* ✔ Zone sub-devices (one *Crow Alarm Sensors* device for all zones) hang off the hub correctly.
-* ✔ `sw_version` and `configuration_url` are consistent across all six device-info call sites
+* ✔ No deprecated device-info field; the parent/child relation survives 2027.8.
+* ✔ Zone sub-devices (one *Crow Alarm Sensors* device for all zones) hang off the hub correctly and
+  are grouped under the panel in the UI.
+* ✔ `sw_version` and `configuration_url` are consistent across every device-info call site
   (previously six hand-written copies had drifted).
 * ✘ Setup order is now significant: the hub device must exist before any platform runs.
 
@@ -392,14 +397,15 @@ supervisor reconnects rather than writing into a dead socket.
 
 ---
 
-## 7. Home Assistant conformance (2026.10.1)
+## 7. Home Assistant conformance (2026.12.0)
 
-Verified against the real 2026.10 sources; each row is asserted by
+Verified against the real 2026.12 sources; each row is asserted by
 `tests/verify_ha_2026_contract.py`.
 
 | Requirement | Implementation |
 |---|---|
-| `DeviceInfo` uses `via_device_id`, not `via_device` (removed 2027.8) | `device.py::build_device_info` |
+| Devices are registered from a `DeviceInfo` dataclass via `async_get_or_create_from_info()` (the `**kwargs` form is the pre-2026.12 API) | `device.py::build_device_info`, `__init__.py` |
+| The zone device is a child device: `ChildDeviceInfo` + `async_get_or_create_child_from_info()`, parent id in `parent_device_id` (no `via_device`/`via_device_id`) | `device.py::build_zone_device_info`, `binary_sensor.py::zone_device_info` |
 | `configuration_url` must be `http(s)` with a host | `device.py::configuration_url()` normalises and drops unusable values |
 | Per-entry state via `entry.runtime_data` | `CrowRuntimeData` on the config entry |
 | Platform callbacks typed `AddConfigEntryEntitiesCallback` | every `async_setup_entry` |
@@ -407,11 +413,16 @@ Verified against the real 2026.10 sources; each row is asserted by
 | `AlarmControlPanelEntity.alarm_state` (not the legacy `state`) | `CrowAlarmPanel.alarm_state` |
 | `EntityCategory` from `homeassistant.const` | `binary_sensor.py`, `sensor.py` |
 | `strings.json` mirrored in `translations/en.json` | asserted by `tests/verify_config_flow.py` |
-| `manifest.json` needs `domain`, `documentation`, `issue_tracker`, `codeowners`, `name`, `version` | `manifest.json` |
+| Entity names come from `translation_key`s, not hard-coded English | `binary_sensor.py`, `sensor.py`, `button.py` |
+| `async_setup_entry`, `async_unload_entry` and `async_migrate_entry` return `None` and raise `ConfigEntryError` on failure | `__init__.py` |
+| Unload uses `async_unload_platforms_or_raise` | `__init__.py::async_unload_entry` |
+| Setup failures surface as `ConfigEntryError`, runtime command failures as translated `HomeAssistantError` | `__init__.py`, `alarm_control_panel.py`, `switch.py`, `button.py` |
+| Unreachable panels raise a repair issue instead of only logging | `__init__.py` + `strings.json::issues` |
+| `manifest.json` needs `domain`, `documentation`, `issue_tracker`, `codeowners`, `name`, `version` and carries `categories` + `connectivity` | `manifest.json` |
 | Brand images may ship locally (HA 2026.3+) | `brand/` |
 | `Entity.async_entity_id_changed` opt-in for in-place `entity_id` changes (hook from 2026.10, default from 2026.11) | `entity.py::CrowConnectionEntity.async_entity_id_changed` calls `super()` defensively |
 | Config-entry migrations may normalise stored data (`async_migrate_entry`, version 1 → 2) | `__init__.py::async_migrate_entry` normalises `keepalive_interval` |
-| Python 3.14.2+ (HA 2026.10 floor) | declared in `hacs.json` |
+| Python 3.14.2+ (HA 2026.12 floor) | declared in `hacs.json` |
 
 ---
 
@@ -434,7 +445,7 @@ Verified against the real 2026.10 sources; each row is asserted by
 ```
 <config>/custom_components/crowipmodule/
 ```
-Installed by HACS from GitHub release archive `2.2.0` (or the branch), or copied manually.
+Installed by HACS from GitHub release archive `2.4.0` (or the branch), or copied manually.
 Home Assistant imports the package at startup; the config entry lives in
 `.storage/core.config_entries`, not in YAML. Per-entry runtime objects are constructed at setup and
 released at unload.
@@ -445,12 +456,12 @@ released at unload.
 
 | ID | Risk | Impact | Mitigation / status |
 |---|---|---|---|
-| RISK-1 | Unique IDs for zones/sensors/outputs/buttons are global (`crow_zone_1`), not entry-scoped. Two IP Modules collide; HA logs *"ID already used by … - ignoring"* | Multi-panel users lose entities | **Open.** Needs a migration (new IDs orphan existing entities). The alarm panel is already scoped as `{entry_id}_crow_area_N`. |
-| RISK-2 | Setup blocks ~4 s (`asyncio.sleep(2.0)` twice) | Slow startup | **Open, accepted.** Workaround for the panel's single-socket behaviour; could be replaced by an active readiness probe. |
+| RISK-1 | Unique IDs for zones/sensors/outputs/buttons are global (`crow_zone_1`), not entry-scoped. Two IP Modules would collide; HA logs *"ID already used by … - ignoring"* | Multi-panel users lose entities | **Mitigated short term (2.4.0):** the config flow aborts with `single_instance_allowed`, so a second entry cannot be created. Scoping the ids needs a migration that orphans existing entities; tracked as G2 in the reliability plan. |
+| RISK-2 | Setup used to block ~4 s (`asyncio.sleep(2.0)` twice) | Slow startup | **Fixed in 2.4.0.** Both sleeps are gone; the connection is started in the executor and the panel's first `STATUS` dump updates the entities. |
 | RISK-3 | `_is_connected` is read from several threads without a lock | Theoretically stale reads | **Low.** CPython attribute assignment is atomic. `_reported_connected` - the value availability actually follows - *is* guarded by `_state_lock`, because two threads may report a transition at once. |
 | RISK-4 | No `async_step_import` exists and no `CONFIG_SCHEMA` is defined, so the integration cannot be configured from YAML | Nothing to migrate; no YAML path at all | **Accepted.** UI-based code is always created directly by the user. |
 | RISK-5 | Vendored driver will drift from upstream | Missing upstream fixes | **Accepted** by DEC-1; upstream is effectively dormant. |
-| RISK-6 | `hacs.json` pins `homeassistant: 2026.10.1`, so this release will not install on 2026.9 or older | Blocks older installs | **Deliberate.** 2026.10.1 is the tested floor; the entity lifecycle hook this release adopts is 2026.10+. |
+| RISK-6 | `hacs.json` pins `homeassistant: 2026.12.0`, so this release will not install on 2026.11 or older | Blocks older installs | **Deliberate.** 2026.12 is the tested floor because the device-registry API changed in 2026.12. Users on 2026.10/2026.11 stay on `2.2.0`, users on 2026.9 stay on `2.1.4`. |
 | RISK-7 | No live-hardware CI | Regressions only surface with a real panel | Mitigated by the protocol self-test and stub harnesses. |
 
 ---

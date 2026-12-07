@@ -96,6 +96,12 @@ class FlowHandler:
     def _abort_if_unique_id_configured(self) -> None:
         return None
 
+    def _async_current_entries(self):
+        return []
+
+    def async_abort(self, *, reason: str, **kwargs):
+        return {"type": FlowResultType.ABORT, "reason": reason}
+
 
 class ConfigFlow(FlowHandler):
     """Minimal ConfigFlow: records forms and entries instead of the UI."""
@@ -217,7 +223,33 @@ ha_helpers.selector = sel
 
 dr = mod("homeassistant.helpers.device_registry")
 dr.DeviceInfo = dict
+dr.ChildDeviceInfo = dict
 dr.async_get = lambda hass: None
+ha_helpers.device_registry = dr
+
+ha_exc = mod("homeassistant.exceptions")
+
+
+class ConfigEntryError(Exception):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args)
+
+
+class HomeAssistantError(Exception):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args)
+
+
+ha_exc.ConfigEntryError = ConfigEntryError
+ha_exc.HomeAssistantError = HomeAssistantError
+ha.exceptions = ha_exc
+
+ir = mod("homeassistant.helpers.issue_registry")
+ir.IssueSeverity = types.SimpleNamespace(WARNING="warning", ERROR="error")
+ir.async_create_issue = lambda *args, **kwargs: None
+ir.async_delete_issue = lambda *args, **kwargs: None
+ha_helpers.issue_registry = ir
+
 disp = mod("homeassistant.helpers.dispatcher")
 disp.async_dispatcher_connect = lambda *args, **kwargs: (lambda: None)
 disp.async_dispatcher_send = lambda *args, **kwargs: None
@@ -361,8 +393,25 @@ async def drive_config_flow() -> dict:
     zone_keys = set(schema_keys(result["data_schema"]))
     check(
         "all zones render in a single step",
-        zone_keys == {f"zone_{i}_{f}" for i in range(1, 6) for f in ("name", "type")},
+        zone_keys == {f"zone_{i}_{f}" for i in range(1, 6) for f in ("name", "type", "area")},
         str(sorted(zone_keys)),
+    )
+
+    zone_area_selector = validator_for(result["data_schema"], "zone_4_area")
+    check(
+        "the zone area renders as a select selector",
+        isinstance(zone_area_selector, SelectSelector),
+        type(zone_area_selector).__name__,
+    )
+    check(
+        "the zone area selector offers Area A and Area B",
+        list(zone_area_selector.config.options) == ["1", "2"],
+        str(zone_area_selector.config.options),
+    )
+    check(
+        "the zone area selector uses a translation key",
+        zone_area_selector.config.translation_key == cf.ZONE_AREA_SELECTOR,
+        str(zone_area_selector.config.translation_key),
     )
 
     zone_selector = validator_for(result["data_schema"], "zone_4_type")
@@ -408,7 +457,11 @@ async def drive_config_flow() -> dict:
         {
             key: value
             for index, (name, zone_type) in entered.items()
-            for key, value in ((f"zone_{index}_name", name), (f"zone_{index}_type", zone_type))
+            for key, value in (
+                (f"zone_{index}_name", name),
+                (f"zone_{index}_type", zone_type),
+                (f"zone_{index}_area", "2" if index == 5 else "1"),
+            )
         }
     )
     check("flow finishes after the zone step", result["type"] is FlowResultType.CREATE_ENTRY,
@@ -429,6 +482,12 @@ async def drive_config_flow() -> dict:
     check("firmware_date derived from profile",
           result["data"]["firmware_date"] == cf.FIRMWARE_PROFILES["Ver 2.10.3628 2017"],
           result["data"].get("firmware_date"))
+    check(
+        "every zone keeps the area it was entered with",
+        {key: value.get("area") for key, value in stored.items()}
+        == {str(index): ("2" if index == 5 else "1") for index in entered},
+        str({key: value.get("area") for key, value in stored.items()}),
+    )
     return result
 
 
@@ -487,6 +546,12 @@ async def drive_options_flow(created: dict) -> None:
         {key: value["type"] for key, value in stored.items()}
         == {"1": "door", "2": "door", "3": "window", "4": "smoke", "5": "gas"},
         str({key: value["type"] for key, value in stored.items()}),
+    )
+    check(
+        "options flow keeps zone-to-area mappings that were not part of the form",
+        {key: value.get("area") for key, value in stored.items()}
+        == {"1": "1", "2": "1", "3": "1", "4": "1", "5": "2"},
+        str({key: value.get("area") for key, value in stored.items()}),
     )
 
 
@@ -553,6 +618,31 @@ async def main() -> None:
             f"{lang}.json labels the arm_sequence field in both steps",
             "arm_sequence" in data.get("config", {}).get("step", {}).get("user", {}).get("data", {})
             and "arm_sequence" in data.get("options", {}).get("step", {}).get("init", {}).get("data", {}),
+        )
+
+        check(
+            f"{lang}.json translates the zone area selector",
+            set(data.get("selector", {}).get(cf.ZONE_AREA_SELECTOR, {}).get("options", {}))
+            == {"1", "2"},
+        )
+        for platform in ("binary_sensor", "sensor", "button"):
+            translated = data.get("entity", {}).get(platform, {})
+            check(
+                f"{lang}.json translates every {platform} entity",
+                set(translated) == set(STRINGS.get("entity", {}).get(platform, {}))
+                and all(value.get("name") for value in translated.values()),
+                str(set(translated) ^ set(STRINGS.get("entity", {}).get(platform, {}))),
+            )
+        translated_exceptions = data.get("exceptions", {})
+        check(
+            f"{lang}.json translates every exception",
+            set(translated_exceptions) == set(STRINGS.get("exceptions", {}))
+            and all(value.get("message") for value in translated_exceptions.values()),
+        )
+        check(
+            f"{lang}.json translates the connection_lost repair issue",
+            set(data.get("issues", {}).get("connection_lost", {})) == {"title", "description"}
+            and all(data["issues"]["connection_lost"].values()),
         )
 
 

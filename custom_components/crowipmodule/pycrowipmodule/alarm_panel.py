@@ -30,12 +30,18 @@ class CrowIPAlarmPanel():
     
         self._outputState = StatusState.get_initial_output_state(self._maxOutputs)
 
+        # Zone -> area mapping from the config entry. A zone that is not mapped
+        # belongs to Area A, which is what every single-area installation
+        # expects and what the driver assumed before mapping existed.
+        self._zoneAreas = {}
+
         self._zoneStateChangeCallback = self._defaultCallback
         self._areaStateChangeCallback = self._defaultCallback
         self._systemStateChangeCallback = self._defaultCallback
         self._outputStateChangeCallback = self._defaultCallback
         self._commandResponseCallback = self._defaultCallback
         self._connectedCallback = self._defaultCallback
+        self._connectFailedCallback = self._defaultCallback
 
         self._loginTimeoutCallback = self._defaultCallback
 
@@ -95,6 +101,32 @@ class CrowIPAlarmPanel():
         return bool(self._client and self._client.connected)
 
     @property
+    def client_diagnostics(self) -> dict:
+        """Connection health and counters from the transport thread."""
+        if not self._client:
+            return {}
+        return getattr(self._client, "diagnostics", {})
+
+    @property
+    def zone_areas(self) -> dict[int, int]:
+        """Return the configured zone -> area map (1-based)."""
+        return dict(self._zoneAreas)
+
+    @zone_areas.setter
+    def zone_areas(self, value) -> None:
+        mapping = {}
+        for zone, area in (value or {}).items():
+            try:
+                mapping[int(zone)] = 2 if int(area) == 2 else 1
+            except (TypeError, ValueError):
+                continue
+        self._zoneAreas = mapping
+
+    def zone_area(self, zone_number: int) -> int:
+        """Return the area a zone belongs to (default Area A)."""
+        return self._zoneAreas.get(int(zone_number), 1)
+
+    @property
     def callback_connected(self):
         return self._connectedCallback
 
@@ -102,6 +134,15 @@ class CrowIPAlarmPanel():
     def callback_connected(self, value):
         _LOGGER.debug("Setting connected callback")
         self._connectedCallback = value
+
+    @property
+    def callback_connect_failed(self):
+        """Called with the consecutive failed-connect count."""
+        return self._connectFailedCallback
+
+    @callback_connect_failed.setter
+    def callback_connect_failed(self, value):
+        self._connectFailedCallback = value
 
     @property
     def callback_login_timeout(self):
@@ -174,62 +215,62 @@ class CrowIPAlarmPanel():
         """Public method to arm/stay a partition."""
         _LOGGER.debug("Public API: arm_away called")
         if self._client:
-            self._client.arm_away()
-        else:
-            _LOGGER.error(COMMAND_ERR)
+            return bool(self._client.arm_away())
+        _LOGGER.error(COMMAND_ERR)
+        return False
 
     def arm_stay(self):
         """Public method to arm/away a partition."""
         _LOGGER.debug("Public API: arm_stay called")
         if self._client:
-            self._client.arm_stay()
-        else:
-            _LOGGER.error(COMMAND_ERR)
+            return bool(self._client.arm_stay())
+        _LOGGER.error(COMMAND_ERR)
+        return False
 
     def disarm(self, code):
         """Public method to disarm a partition."""
         _LOGGER.debug("Public API: disarm called")
         if self._client:
-            self._client.disarm(code)
-        else:
-            _LOGGER.error(COMMAND_ERR)
+            return bool(self._client.disarm(code))
+        _LOGGER.error(COMMAND_ERR)
+        return False
 
     def send_keypress(self, code):
         """Public method to send keys."""
         _LOGGER.debug(f"Public API: send_keypress called with code length {len(str(code))}")
         if self._client:
-            self._client.send_keys(code)
-        else:
-            _LOGGER.error(COMMAND_ERR)
+            return bool(self._client.send_keys(code))
+        _LOGGER.error(COMMAND_ERR)
+        return False
 
     def panic_alarm(self, panic_type):
         """Public method to raise a panic alarm."""
         _LOGGER.debug("Public API: panic_alarm called")
         if self._client:
-            self._client.panic_alarm(panic_type)
-        else:
-            _LOGGER.error(COMMAND_ERR)
+            return bool(self._client.panic_alarm(panic_type))
+        _LOGGER.error(COMMAND_ERR)
+        return False
 
     def command_output(self, outputNumber):
         """Public method to activate an output"""
         _LOGGER.debug(f"Public API: command_output called for output {outputNumber}")
         if self._client:
-            self._client.toggle_output(outputNumber)
-        else:
-            _LOGGER.error(COMMAND_ERR)
+            return bool(self._client.toggle_output(outputNumber))
+        _LOGGER.error(COMMAND_ERR)
+        return False
 
     def toggle_chime(self):
         """Public method to toggle the keypad chime."""
         _LOGGER.debug("Public API: toggle_chime called")
         if self._client:
-            self._client.toggle_chime()
-        else:
-            _LOGGER.error(COMMAND_ERR)
+            return bool(self._client.toggle_chime())
+        _LOGGER.error(COMMAND_ERR)
+        return False
 
     def relay_on(self, relayNo):
         """Public method to activate relay 1."""
         _LOGGER.debug(f"Public API: relay_on called for relay {relayNo}")
         if self._client:
-            self._client.activate_relay(relayNo)
-        else:
-            _LOGGER.error(COMMAND_ERR)
+            return bool(self._client.activate_relay(relayNo))
+        _LOGGER.error(COMMAND_ERR)
+        return False

@@ -52,11 +52,15 @@ DEFAULT_ZONE_TYPE = "window"
 # ``selector.zone_type.options`` in strings.json / translations.
 ZONE_TYPE_SELECTOR = "zone_type"
 
+# Translation key of the zone -> area dropdown. Only shown when the entry has
+# more than one area, because with one area every zone belongs to Area A.
+ZONE_AREA_SELECTOR = "zone_area"
+
 # A zone field is named ``zone_<index>_<field>``. The index is parsed out of the
 # field name, so a submitted value can only ever be stored on the zone it was
 # entered for - never on the zone that happens to sit at the same position of a
 # form page.
-_ZONE_FIELD = re.compile(r"^zone_(\d+)_(name|type)$")
+_ZONE_FIELD = re.compile(r"^zone_(\d+)_(name|type|area)$")
 
 
 def _zone_type_selector() -> selector.SelectSelector:
@@ -75,12 +79,26 @@ def _zone_type_selector() -> selector.SelectSelector:
     )
 
 
-def zone_schema(count: int, zones: dict) -> vol.Schema:
+def _zone_area_selector() -> selector.SelectSelector:
+    """Dropdown for the area a zone belongs to (1 = A, 2 = B)."""
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=["1", "2"],
+            translation_key=ZONE_AREA_SELECTOR,
+            mode=selector.SelectSelectorMode.DROPDOWN,
+        )
+    )
+
+
+def zone_schema(count: int, zones: dict, num_areas: int = 1) -> vol.Schema:
     """Build the zone form: one name/type pair per zone, in zone order.
 
     All zones are configured in a single step. Earlier releases spread them over
     pages of four and tracked the current page in the flow handler, which made
     the page depend on hidden state rather than on the form the user submitted.
+
+    ``area`` is only offered when the entry has two areas; an existing zone
+    without a mapping is read as Area A.
     """
     schema = {}
     for i in range(1, count + 1):
@@ -97,6 +115,13 @@ def zone_schema(count: int, zones: dict) -> vol.Schema:
                 default=zone.get("type", DEFAULT_ZONE_TYPE),
             )
         ] = _zone_type_selector()
+        if num_areas > 1:
+            schema[
+                vol.Optional(
+                    f"zone_{i}_area",
+                    default=zone.get("area", "1"),
+                )
+            ] = _zone_area_selector()
     return vol.Schema(schema)
 
 
@@ -165,6 +190,12 @@ class CrowConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(self, user_input=None):
         """Step 1: Connection details and counts."""
+        # The registry identities of this integration are global, so a second
+        # entry would collide with the first. Refuse it with a clear reason
+        # instead of creating a half-working duplicate.
+        if self._async_current_entries():
+            return self.async_abort(reason="single_instance_allowed")
+
         errors = {}
         if user_input is not None:
             host = user_input[CONF_HOST]
@@ -259,6 +290,7 @@ class CrowConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_zones(self, user_input=None):
         """Step 4: name and type of every zone, as one list of zone pairs."""
         count = self._data.get(CONF_NUM_ZONES, DEFAULT_NUM_ZONES)
+        num_areas = self._data.get(CONF_NUM_AREAS, DEFAULT_NUM_AREAS)
 
         if user_input is not None:
             merge_zones(self._options[CONF_ZONES], user_input)
@@ -270,7 +302,7 @@ class CrowConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="zones",
-            data_schema=zone_schema(count, self._options[CONF_ZONES]),
+            data_schema=zone_schema(count, self._options[CONF_ZONES], num_areas),
         )
 
     @staticmethod
@@ -382,6 +414,7 @@ class CrowOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_zones(self, user_input=None):
         """Name and type of every zone, in one list of zone pairs."""
         count = self._temp_data.get(CONF_NUM_ZONES, DEFAULT_NUM_ZONES)
+        num_areas = self._temp_data.get(CONF_NUM_AREAS, DEFAULT_NUM_AREAS)
 
         if user_input is not None:
             merged = self._zone_source()
@@ -400,5 +433,5 @@ class CrowOptionsFlowHandler(config_entries.OptionsFlow):
 
         return self.async_show_form(
             step_id="zones",
-            data_schema=zone_schema(count, self._zone_source()),
+            data_schema=zone_schema(count, self._zone_source(), num_areas),
         )

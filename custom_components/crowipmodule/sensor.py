@@ -26,6 +26,7 @@ from .entity import CrowConnectionEntity
 
 _LOGGER = logging.getLogger(__name__)
 
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -47,7 +48,7 @@ async def async_setup_entry(
         area_data = configured_areas.get(str(i), {})
         area_name = area_data.get("name") or (f"Area {area_labels[i - 1]}" if i <= len(area_labels) else f"Area {i}")
         entities.append(
-            CrowAlarmZoneSensor(runtime_data, host, i, f"{area_name} Last Alarm")
+            CrowAlarmZoneSensor(runtime_data, host, i, area_name)
         )
 
     async_add_entities(entities, False)
@@ -70,20 +71,23 @@ class CrowBaseTextSensor(CrowConnectionEntity, SensorEntity):
             sw_version=self._runtime_data.firmware,
         )
 
+
 class CrowSystemSensor(CrowBaseTextSensor):
     """Representation of the Crow Alarm System Status Text."""
 
     def __init__(self, runtime_data, host) -> None:
         super().__init__(runtime_data, host)
-        self._attr_name = "System Status"
+        self._attr_translation_key = "system_status"
         self._attr_unique_id = "crow_system_status_text"
         self._attr_icon = "mdi:shield-home"
         self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        self._info = self._controller.system_state
 
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(
             async_dispatcher_connect(self.hass, SIGNAL_SYSTEM_UPDATE, self._update_callback)
+        )
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, SIGNAL_AREA_UPDATE, self._update_callback)
         )
         self.async_on_remove(
             async_dispatcher_connect(self.hass, SIGNAL_CONNECTION_UPDATE, self._connection_callback)
@@ -91,31 +95,47 @@ class CrowSystemSensor(CrowBaseTextSensor):
 
     @property
     def native_value(self) -> str:
-        status = self._info.get("status", {})
-        if not status: return "Ready"
-        
-        if status.get("alarm"): return "ALARM"
-        if status.get("armed"): return "Armed Away"
-        if status.get("stay_armed"): return "Armed Stay"
-        if status.get("exit_delay"): return "Exit Delay"
-        if status.get("stay_exit_delay"): return "Stay Exit Delay"
-        if not status.get("mains", True): return "Power Failure"
-        if not status.get("battery", True): return "Low Battery"
-            
+        """Aggregate the area states and the system flags into one status.
+
+        The area flags live in ``area_state``, not ``system_state``: reading them
+        from ``system_state`` made this sensor report *Ready* while an area was
+        in alarm and never report *Armed*.
+        """
+        areas = [
+            area.get("status", {})
+            for area in self._controller.area_state.values()
+        ]
+        if any(status.get("alarm") for status in areas):
+            return "ALARM"
+        if any(status.get("armed") for status in areas):
+            return "Armed Away"
+        if any(status.get("stay_armed") for status in areas):
+            return "Armed Stay"
+        if any(status.get("exit_delay") for status in areas):
+            return "Exit Delay"
+        if any(status.get("stay_exit_delay") for status in areas):
+            return "Stay Exit Delay"
+
+        status = self._controller.system_state.get("status", {})
+        if not status.get("mains", True):
+            return "Power Failure"
+        if not status.get("battery", True):
+            return "Low Battery"
         return "Ready"
 
     @callback
-    def _update_callback(self, system) -> None:
-        self._info = self._controller.system_state
+    def _update_callback(self, _data=None) -> None:
         self.async_write_ha_state()
+
 
 class CrowAlarmZoneSensor(CrowBaseTextSensor):
     """Show which zone triggered the last alarm in an area."""
 
-    def __init__(self, runtime_data, host, area_num, name) -> None:
+    def __init__(self, runtime_data, host, area_num, area_name) -> None:
         super().__init__(runtime_data, host)
         self._area_num = area_num
-        self._attr_name = name
+        self._attr_translation_key = "last_alarm"
+        self._attr_translation_placeholders = {"area": area_name}
         self._attr_unique_id = f"crow_alarm_zone_area_{area_num}"
         self._attr_icon = "mdi:alert-circle-check-outline"
         

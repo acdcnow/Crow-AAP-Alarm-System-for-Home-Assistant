@@ -12,7 +12,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -25,15 +25,15 @@ from .const import (
     CONF_OBJ_ZONE_BATTERY,
     CONF_ZONES,
     DEVICE_NAME,
+    DEVICE_NAME_ZONE,
     DOMAIN,
+    IDENTIFIER_ZONE,
     LEGACY_ZONE_IDENTIFIERS,
-    MODEL_IP_MODULE_ZONE,
     SIGNAL_CONNECTION_UPDATE,
     SIGNAL_SYSTEM_UPDATE,
     SIGNAL_ZONE_UPDATE,
-    zone_device,
 )
-from .device import CrowRuntimeData, build_device_info
+from .device import CrowRuntimeData, build_device_info, build_zone_device_info
 from .entity import CrowConnectionEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -59,27 +59,17 @@ def zone_unique_id(zone_number: int) -> str:
     return f"crow_zone_{zone_number}"
 
 
-def zone_device_name(zone_type: str) -> str:
-    """Return the device name a zone of this type is grouped into."""
-    return zone_device(zone_type)[1]
+def zone_device_info(runtime_data: CrowRuntimeData) -> ChildDeviceInfo:
+    """Return the ``ChildDeviceInfo`` of the device the zone entities live on.
 
-
-def zone_device_info(
-    runtime_data: CrowRuntimeData, host: str, zone_type: str
-) -> DeviceInfo:
-    """Return the ``DeviceInfo`` of the device the zone entities live on.
-
-    Both the entity and the registry alignment below build their device from
-    here, so an entity and its registry entry can never disagree about it.
+    The child is registered once in ``async_setup_entry``; building it from the
+    same helper here keeps an entity and its registry entry in agreement. The
+    child has no manufacturer, model or firmware of its own - those belong to the
+    parent panel.
     """
-    identifier, name = zone_device(zone_type)
-    return build_device_info(
-        name=name,
-        host=host,
-        identifier=identifier,
-        model=MODEL_IP_MODULE_ZONE,
-        sw_version=runtime_data.firmware,
-        via_device_id=runtime_data.device_id,
+    return build_zone_device_info(
+        name=DEVICE_NAME_ZONE,
+        parent_device_id=runtime_data.device_id,
     )
 
 
@@ -110,7 +100,6 @@ def _remove_retired_zone_devices(hass: HomeAssistant) -> None:
 def _async_align_zone_entities(
     hass: HomeAssistant,
     runtime_data: CrowRuntimeData,
-    host: str,
     configured_zones: dict,
 ) -> None:
     """Move existing zone entities onto the single zone device.
@@ -147,12 +136,23 @@ def _async_align_zone_entities(
             continue
 
         zone_type = zone_info.get("type")
-        device = devices.async_get_or_create(
-            config_entry_id=entry.config_entry_id,
-            **zone_device_info(runtime_data, host, zone_type),
+        device = (
+            devices.async_get(runtime_data.zone_device_id)
+            if runtime_data.zone_device_id
+            else None
         )
+        if device is None:
+            device = devices.async_get_device(
+                identifiers={(DOMAIN, IDENTIFIER_ZONE)}
+            )
+        if device is None:
+            _LOGGER.debug(
+                "Zone device is not registered yet; entity %s will register it",
+                entity_id,
+            )
+            continue
 
-        expected_name = zone_device_name(zone_type)
+        expected_name = DEVICE_NAME_ZONE
         if device.name != expected_name:
             # A device keeps the name it was created with - Home Assistant does not
             # rename it when the integration reports another one later.
@@ -223,7 +223,7 @@ async def async_setup_entry(
 
     # Bring zone entities that were registered under an earlier type onto the
     # device of the type the zone has now (before they are added again).
-    _async_align_zone_entities(hass, runtime_data, host, configured_zones)
+    _async_align_zone_entities(hass, runtime_data, configured_zones)
 
     for zone_num_str, zone_info in configured_zones.items():
         try:
@@ -236,16 +236,18 @@ async def async_setup_entry(
 
     # 2. System Status Sensors
     system_sensors = [
-        (CONF_OBJ_MAINS, "Mains Power", BinarySensorDeviceClass.POWER),
-        (CONF_OBJ_BATTERY, "System Battery", BinarySensorDeviceClass.BATTERY),
-        (CONF_OBJ_TAMPER, "System Tamper", BinarySensorDeviceClass.TAMPER),
-        (CONF_OBJ_LINE, "Phone Line", BinarySensorDeviceClass.CONNECTIVITY),
-        (CONF_OBJ_DIALLER, "Dialler", BinarySensorDeviceClass.CONNECTIVITY),
-        (CONF_OBJ_ZONE_BATTERY, "Zone Battery", BinarySensorDeviceClass.BATTERY),
+        (CONF_OBJ_MAINS, "mains", BinarySensorDeviceClass.POWER),
+        (CONF_OBJ_BATTERY, "battery", BinarySensorDeviceClass.BATTERY),
+        (CONF_OBJ_TAMPER, "tamper", BinarySensorDeviceClass.TAMPER),
+        (CONF_OBJ_LINE, "line", BinarySensorDeviceClass.CONNECTIVITY),
+        (CONF_OBJ_DIALLER, "dialler", BinarySensorDeviceClass.CONNECTIVITY),
+        (CONF_OBJ_ZONE_BATTERY, "zone_battery", BinarySensorDeviceClass.BATTERY),
     ]
 
-    for key, name, dev_class in system_sensors:
-        entities.append(CrowSystemStatusSensor(runtime_data, host, key, name, dev_class))
+    for key, translation_key, dev_class in system_sensors:
+        entities.append(
+            CrowSystemStatusSensor(runtime_data, host, key, translation_key, dev_class)
+        )
 
     async_add_entities(entities)
 
@@ -313,25 +315,26 @@ class CrowZoneSensor(CrowBaseEntity):
         """Return the device all zone entities live on.
 
         The zone type decides the binary-sensor device class (the icon), not the
-        device: every zone is registered on the one *Crow Alarm Sensors* device,
-        which is linked to the main panel with ``via_device_id``. With Home
-        Assistant only linking an entity to a device at first registration, a
-        single device is what makes the assignment independent of when a zone was
-        configured or re-typed.
+        device: every zone is registered on the one *Crow Alarm Sensors* child
+        device, which the registry links to the panel through the child's
+        ``parent_device_id``. With Home Assistant only linking an entity to a
+        device at first registration, a single device is what makes the assignment
+        independent of when a zone was configured or re-typed.
 
-        The identifier tuple based ``via_device`` used before is deprecated in
-        Home Assistant and is removed in 2027.8.
+        The identifier-tuple ``via_device`` of older releases is deprecated, and
+        ``via_device_id`` was dropped in Home Assistant 2026.12 in favour of real
+        child devices.
         """
-        return zone_device_info(self._runtime_data, self._host, self._zone_type)
+        return zone_device_info(self._runtime_data)
 
 
 class CrowSystemStatusSensor(CrowBaseEntity):
     """Sensor for System Statuses (Mains, Battery, etc)."""
     
-    def __init__(self, runtime_data, host, key, name, device_class):
+    def __init__(self, runtime_data, host, key, translation_key, device_class):
         super().__init__(runtime_data, host)
         self._key = key
-        self._attr_name = name
+        self._attr_translation_key = translation_key
         self._attr_device_class = device_class
         self._attr_unique_id = f"crow_sys_{key}"
         self._attr_entity_category = EntityCategory.DIAGNOSTIC

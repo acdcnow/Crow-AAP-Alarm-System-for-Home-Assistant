@@ -13,6 +13,7 @@ from homeassistant.components.alarm_control_panel import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -26,6 +27,7 @@ from .const import (
     DEFAULT_ARM_SEQUENCE,
     DEFAULT_NUM_AREAS,
     DEVICE_NAME,
+    DOMAIN,
     SIGNAL_AREA_UPDATE,
     SIGNAL_CONNECTION_UPDATE,
     SIGNAL_KEYPAD_UPDATE,
@@ -34,6 +36,7 @@ from .device import build_device_info
 from .entity import CrowConnectionEntity
 
 _LOGGER = logging.getLogger(__name__)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -80,6 +83,7 @@ async def async_setup_entry(
             _LOGGER.error("Invalid area number found in config: %s", area_num_str)
 
     async_add_entities(devices)
+
 
 class CrowAlarmPanel(CrowConnectionEntity, AlarmControlPanelEntity):
     _attr_has_entity_name = True
@@ -174,38 +178,59 @@ class CrowAlarmPanel(CrowConnectionEntity, AlarmControlPanelEntity):
         the Enter key, so it is the keypad equivalent of typing the code and
         pressing Enter. That is why the same wire format serves both "complete the
         arming" and "disarm" - the panel decides from its current state.
+
+        The sends run in the executor: the driver may wait up to the command gap
+        and blocks in ``sendall``, which must never happen on the event loop.
         """
         label = "ARM STAY" if stay else "ARM AWAY"
         command = self._controller.arm_stay if stay else self._controller.arm_away
         keypad_code = self._resolve_code(code)
 
-        try:
-            if self._arm_sequence == ARM_SEQUENCE_COMMAND_ONLY:
-                _LOGGER.info("Sending %s command to Area %s", label, self._area_number)
-                command()
-                return
-
-            # ARM_SEQUENCE_COMMAND_THEN_KEYPAD
-            _LOGGER.info(
-                "Sending %s command to Area %s, then the user code + Enter",
-                label,
-                self._area_number,
-            )
-            command()
-            if keypad_code:
-                self._controller.send_keypress(keypad_code)
-            else:
-                _LOGGER.warning(
-                    "Arm sequence is '%s' but Area %s has no code configured. Only the "
-                    "%s command was sent, which may not complete the arming. Set a code "
-                    "for the area, or switch the arm sequence to '%s'.",
-                    ARM_SEQUENCE_COMMAND_THEN_KEYPAD,
-                    self._area_number,
-                    label,
-                    ARM_SEQUENCE_COMMAND_ONLY,
+        if self._arm_sequence == ARM_SEQUENCE_COMMAND_ONLY:
+            _LOGGER.info("Sending %s command to Area %s", label, self._area_number)
+            ok = await self.hass.async_add_executor_job(command)
+            if not ok:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="command_failed",
+                    translation_placeholders={"command": label},
                 )
-        except Exception as err:  # noqa: BLE001 - never raise into the service call
-            _LOGGER.error("Error sending %s command: %s", label, err)
+            return
+
+        # ARM_SEQUENCE_COMMAND_THEN_KEYPAD
+        _LOGGER.info(
+            "Sending %s command to Area %s, then the user code + Enter",
+            label,
+            self._area_number,
+        )
+        ok = await self.hass.async_add_executor_job(command)
+        if not ok:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"command": label},
+            )
+        if not keypad_code:
+            _LOGGER.warning(
+                "Arm sequence is '%s' but Area %s has no code configured. Only the "
+                "%s command was sent, which may not complete the arming. Set a code "
+                "for the area, or switch the arm sequence to '%s'.",
+                ARM_SEQUENCE_COMMAND_THEN_KEYPAD,
+                self._area_number,
+                label,
+                ARM_SEQUENCE_COMMAND_ONLY,
+            )
+            return
+
+        ok = await self.hass.async_add_executor_job(
+            self._controller.send_keypress, keypad_code
+        )
+        if not ok:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"command": f"{label} (code)"},
+            )
 
     async def async_alarm_disarm(self, code: str | None = None) -> None:
         _LOGGER.info("User requested DISARM for Area %s", self._area_number)
@@ -216,12 +241,20 @@ class CrowAlarmPanel(CrowConnectionEntity, AlarmControlPanelEntity):
                 "Cannot disarm Area %s: no code was supplied and none is configured.",
                 self._area_number,
             )
-            return
-        try:
-            # disarm() sends "KEYS <code>E" followed by "STATUS".
-            self._controller.disarm(code_to_use)
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.error("Error sending disarm command: %s", err)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="code_required",
+            )
+        # disarm() sends "KEYS <code>E" followed by "STATUS".
+        ok = await self.hass.async_add_executor_job(
+            self._controller.disarm, code_to_use
+        )
+        if not ok:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"command": "DISARM"},
+            )
 
     async def async_alarm_arm_home(self, code: str | None = None) -> None:
         _LOGGER.info("User requested ARM STAY for Area %s", self._area_number)
@@ -233,10 +266,15 @@ class CrowAlarmPanel(CrowConnectionEntity, AlarmControlPanelEntity):
 
     async def async_alarm_trigger(self, code: str | None = None) -> None:
         _LOGGER.warning("User requested PANIC TRIGGER for Area %s", self._area_number)
-        try:
-            self._controller.panic_alarm("")
-        except Exception as e:
-            _LOGGER.error("Error triggering panic: %s", e)
+        ok = await self.hass.async_add_executor_job(
+            self._controller.panic_alarm, ""
+        )
+        if not ok:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"command": "PANIC"},
+            )
 
     @property
     def alarm_state(self) -> AlarmControlPanelState | None:
@@ -258,4 +296,11 @@ class CrowAlarmPanel(CrowConnectionEntity, AlarmControlPanelEntity):
     
     @property
     def extra_state_attributes(self):
-        return self._info.get("status", {})
+        """Return the area status plus the currently alarmed zones.
+
+        ``alarm_zones`` is stored as a set internally; state attributes must be
+        JSON serialisable, so it is exposed as a sorted list.
+        """
+        status = dict(self._info.get("status", {}))
+        status["alarm_zones"] = sorted(status.get("alarm_zones") or ())
+        return status

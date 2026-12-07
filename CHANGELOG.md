@@ -1,5 +1,105 @@
 # Changelog
 
+## [2.2.1] - 2026-12-07
+
+A version bump, nothing else: the same code as the fixed `2.2.0` build (`416d5b6`).
+
+The `2.2.0` tag was moved after release, from `5feae84` (broken connection handling) to `416d5b6`
+(fixed), without a version bump. HACS compares the manifest version with the installed version, so
+every installation that downloaded the first build kept reporting `2.2.0`, was never offered the fix
+and stayed broken. `2.2.1` gives that code a version HACS will offer to everyone still on `2.2.0`.
+
+Users on `2.2.0b1` are already running equivalent code. `2.4.0` is the next feature release and
+requires Home Assistant 2026.12; installs on 2026.10 or 2026.11 can stay on `2.2.1`.
+
+## [2.4.0] - 2026-12-07
+
+The reliability release. It targets **Home Assistant 2026.12** and fixes the two things that made the
+integration feel unreliable: a link that looked alive while the panel had stopped answering, and
+commands that failed without telling anyone.
+
+### ⚠️ Version history correction
+
+The `2.2.0` tag was moved after release, from `5feae84` (2026-10-10) to `416d5b6` (2026-10-14),
+without a version bump. Installations that downloaded the first build keep reporting `2.2.0`, so HACS
+never offered the fix, and the two builds behave differently under the same version number. `2.4.0`
+gives the fixed code its own version so every install converges. `2.1.0-beta.*`,
+`2.2.0-beta.1` and `2.2.0b1` are superseded.
+
+### 🔧 Fixed
+
+* **A half-open link is now detected.** The panel's IP module can stop answering while the TCP socket
+  stays open - the panel reboots, the module drops its session, or a NAT/firewall entry expires. The
+  integration used to report that link as *connected* forever, which is why status went stale. Every
+  keep-alive `STATUS` probe now has a response deadline (`probe_timeout`, 10-30 s, derived from the
+  keep-alive). No byte at all after a probe and the socket is closed and reconnected.
+* **TCP keep-alive is enabled on the socket** (`SO_KEEPALIVE`, 30 s idle / 10 s interval / 3 probes
+  where the platform supports it) as a second, kernel-level detector.
+* **Reconnects back off instead of hammering the panel.** A link that was up for at least 5 s is
+  retried immediately, at most twice; otherwise the delay is jittered and doubles from 2 s to 30 s.
+  The counter resets after a connection survived 60 s. A panel that is rebooting no longer sees a
+  connect storm from Home Assistant, and simultaneous installs no longer retry in lockstep.
+* **A hanging connect no longer blocks shutdown.** The socket is published before `connect()`, so
+  `stop()` can abort an in-flight connection attempt; an abort caused by shutdown is no longer
+  counted as a failed connection. Unload joins the worker thread (5 s) instead of leaving it behind.
+* **Frequent reconnects no longer leave a stale thread.** `start()` is idempotent, and a stop/start
+  cycle always replaces the worker.
+* **Multiple zones in alarm are tracked per area.** Restoring one of two alarmed zones used to clear
+  the whole area, so the panel reported *disarmed* while a zone was still in alarm. The area now
+  carries the set of alarmed zones and only clears when the last one restores.
+* **A zone can be assigned to Area A or Area B.** Every zone was reported to Area A, so a zone on
+  Area B raised Area A. The zone step now has an area selector (shown when the panel has two areas),
+  and unmapped zones keep defaulting to Area A - existing entries need no reconfiguration.
+* **The System Status sensor reports the alarm.** It was reading a field the panel never sets and sat
+  on *Ready* during an alarm. It now aggregates both areas: *Alarm* > *Armed Away* / *Armed Stay* >
+  *Exit Delay* > mains/battery fault > *Ready*.
+* **A failed command is reported instead of silently ignored.** Arm, disarm, trigger, output and
+  chime commands now surface a translated `HomeAssistantError` when the driver could not write to the
+  socket. Previously the UI showed the change and the panel never received it.
+* **Switch state is no longer optimistic.** An output switch reports the state the panel echoed, not
+  the state that was requested, so a command that did not reach the panel cannot leave the UI lying.
+* **User codes no longer reach the log.** `KEYS <code>E` is written as `KEYS ****E`; the code never
+  appears at debug level, in an error message or in diagnostics.
+* **Unknown protocol lines are counted.** Lines that do not match the table are counted and exposed
+  in diagnostics (`transport.unhandled_lines`) instead of disappearing silently, and patterns are
+  anchored with `fullmatch` so `ZBY1` can no longer be routed to a shorter pattern.
+* **An oversized receive buffer drops the link** instead of growing without bound when a peer never
+  sends a line break.
+
+### 🛠 Changed
+
+* **Minimum Home Assistant is now 2026.12.0.** The integration uses the 2026.12 device registry API
+  (`DeviceInfo` / `ChildDeviceInfo`, `async_get_or_create_from_info`,
+  `async_get_or_create_child_from_info`) and `async_unload_platforms_or_raise`.
+* **The zone device is a real child device.** *Crow Alarm Sensors* is registered as a child of *Crow
+  Alarm System*, so it is grouped under the panel in the UI and inherits its area. An existing
+  device is converted in place - its id and entity ids are preserved.
+* **A repair issue is raised when the panel stays unreachable** (5 consecutive failed connects) and is
+  deleted as soon as a connection succeeds, instead of logging a line nobody reads.
+* **Entity names are translated.** System sensors, the Last Alarm sensor, the chime button and the
+  relay buttons use `translation_key`s, so they follow the Home Assistant language. Entity ids are
+  unchanged.
+* **Only one instance can be configured.** Entity unique ids and device identifiers are global by
+  design, so a second entry would collide with the first; the config flow now aborts with
+  `single_instance_allowed`.
+* **The two 2 s sleeps in setup are gone.** Setup no longer waits before forwarding platforms.
+* **Diagnostics include the transport.** `transport` reports connection state, seconds since the
+  last byte, uptime, reconnect and failed-connect counters, probe timeout and line counters.
+* Commands on the wire are spaced by at least 250 ms so a burst (arm + keypad) cannot overrun the
+  module's input buffer.
+* Area alarm state exposes `alarm_zones` as a sorted list; diagnostics and attributes are JSON-safe.
+
+### ✅ Tests
+
+* The protocol self-test covers the half-open watchdog (dead peer dropped, slow peer kept), the
+  multi-zone alarm model, the zone-to-area mapping, code redaction, `fullmatch` parsing, the unknown
+  line counter, command spacing and the disconnect behaviour.
+* The Home Assistant contract check runs against the 2026.12 API surface: `DeviceInfo`/`ChildDeviceInfo`,
+  the two registry calls, `async_unload_platforms_or_raise`, `HomeAssistantError` translation keys,
+  repair issues, `None`-returning setup/migration/unload, and the `transport` diagnostics block.
+* CI also runs `hassfest` and the HACS validation action, and fails when the manifest version does
+  not match the tag that triggered the build.
+
 ## [2.2.0] - 2026-10-14
 
 The stable release. It carries everything the `2.2.0b1` pre-release (2026-10-13) tested - the

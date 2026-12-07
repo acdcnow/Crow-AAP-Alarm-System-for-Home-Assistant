@@ -9,6 +9,7 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -18,6 +19,7 @@ from .const import (
     CONF_OUTPUTS,
     DEFAULT_NUM_OUTPUTS,
     DEVICE_NAME,
+    DOMAIN,
     SIGNAL_CONNECTION_UPDATE,
     SIGNAL_OUTPUT_UPDATE,
 )
@@ -25,6 +27,7 @@ from .device import CrowRuntimeData, build_device_info
 from .entity import CrowConnectionEntity
 
 _LOGGER = logging.getLogger(__name__)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -80,10 +83,6 @@ class CrowOutput(CrowBaseSwitch):
         self._output_number = output_number
         self._attr_name = output_name
         self._attr_unique_id = f"crow_output_{output_number}"
-        self._is_on = False
-        
-        if self._output_number in self._controller.output_state:
-             self._is_on = self._controller.output_state[self._output_number].get("status", {}).get("open", False)
 
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(
@@ -95,35 +94,34 @@ class CrowOutput(CrowBaseSwitch):
 
     @property
     def is_on(self) -> bool:
-        return self._is_on
+        """Report the state the panel last echoed, never an optimistic guess."""
+        state = self._controller.output_state.get(self._output_number, {})
+        return state.get("status", {}).get("open", False)
+
+    async def _async_toggle(self, turn_on: bool) -> None:
+        if self.is_on == turn_on:
+            return
+        _LOGGER.info("Turn %s Output %s", "ON" if turn_on else "OFF", self._output_number)
+        ok = await self.hass.async_add_executor_job(
+            self._controller.command_output, str(self._output_number)
+        )
+        if not ok:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"command": f"output {self._output_number}"},
+            )
+        # No optimistic write: the panel echoes OO/OC and the dispatcher updates
+        # the entity. A failed send already raised above, so the UI cannot show a
+        # state that was never sent.
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        if self._is_on:
-            return
-        _LOGGER.info("Turn ON Output %s", self._output_number)
-        try:
-            self._controller.command_output(str(self._output_number))
-            self._is_on = True
-            self.async_write_ha_state()
-        except Exception as e:
-             _LOGGER.error("Error switching output ON: %s", e)
+        await self._async_toggle(True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        if not self._is_on:
-            return
-        _LOGGER.info("Turn OFF Output %s", self._output_number)
-        try:
-            self._controller.command_output(str(self._output_number))
-            self._is_on = False
-            self.async_write_ha_state()
-        except Exception as e:
-             _LOGGER.error("Error switching output OFF: %s", e)
+        await self._async_toggle(False)
 
     @callback
     def _update_callback(self, output) -> None:
         if output is None or int(output) == self._output_number:
-            if self._output_number in self._controller.output_state:
-                new_state = self._controller.output_state[self._output_number]["status"]["open"]
-                if self._is_on != new_state:
-                    self._is_on = new_state
-                    self.async_write_ha_state()
+            self.async_write_ha_state()

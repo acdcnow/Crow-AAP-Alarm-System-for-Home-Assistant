@@ -17,6 +17,12 @@
         "tamper": "Sabotaje",
         "safety": "Seguridad"
       }
+    },
+    "zone_area": {
+      "options": {
+        "1": "?rea A",
+        "2": "?rea B"
+      }
     }
   },
   "config": {
@@ -41,40 +47,78 @@
         "title": "Áreas",
         "description": "Nombres y códigos.",
         "data": {
-          "area_1_name": "Nombre Área 1", "area_1_code": "Código Área 1",
-          "area_2_name": "Nombre Área 2", "area_2_code": "Código Área 2"
+          "area_1_name": "Nombre Área 1",
+          "area_1_code": "Código Área 1",
+          "area_2_name": "Nombre Área 2",
+          "area_2_code": "Código Área 2"
         }
       },
       "outputs": {
         "title": "Salidas",
         "description": "Nombres.",
         "data": {
-          "output_1_name": "Nombre Salida 1", "output_2_name": "Nombre Salida 2",
-          "output_3_name": "Nombre Salida 3", "output_4_name": "Nombre Salida 4",
-          "output_5_name": "Nombre Salida 5", "output_6_name": "Nombre Salida 6",
-          "output_7_name": "Nombre Salida 7", "output_8_name": "Nombre Salida 8"
+          "output_1_name": "Nombre Salida 1",
+          "output_2_name": "Nombre Salida 2",
+          "output_3_name": "Nombre Salida 3",
+          "output_4_name": "Nombre Salida 4",
+          "output_5_name": "Nombre Salida 5",
+          "output_6_name": "Nombre Salida 6",
+          "output_7_name": "Nombre Salida 7",
+          "output_8_name": "Nombre Salida 8"
         }
       },
       "zones": {
         "title": "Zonas",
         "description": "Nombres y tipos.",
         "data": {
-          "zone_1_name": "Nombre Zona 1", "zone_1_type": "Tipo Zona 1",
-          "zone_2_name": "Nombre Zona 2", "zone_2_type": "Tipo Zona 2",
-          "zone_3_name": "Nombre Zona 3", "zone_3_type": "Tipo Zona 3",
-          "zone_4_name": "Nombre Zona 4", "zone_4_type": "Tipo Zona 4",
-          "zone_5_name": "Nombre Zona 5", "zone_5_type": "Tipo Zona 5",
-          "zone_6_name": "Nombre Zona 6", "zone_6_type": "Tipo Zona 6",
-          "zone_7_name": "Nombre Zona 7", "zone_7_type": "Tipo Zona 7",
-          "zone_8_name": "Nombre Zona 8", "zone_8_type": "Tipo Zona 8",
-          "zone_9_name": "Nombre Zona 9", "zone_9_type": "Tipo Zona 9",
-          "zone_10_name": "Nombre Zona 10", "zone_10_type": "Tipo Zona 10",
-          "zone_11_name": "Nombre Zona 11", "zone_11_type": "Tipo Zona 11",
-          "zone_12_name": "Nombre Zona 12", "zone_12_type": "Tipo Zona 12",
-          "zone_13_name": "Nombre Zona 13", "zone_13_type": "Tipo Zona 13",
-          "zone_14_name": "Nombre Zona 14", "zone_14_type": "Tipo Zona 14",
-          "zone_15_name": "Nombre Zona 15", "zone_15_type": "Tipo Zona 15",
-          "zone_16_name": "Nombre Zona 16", "zone_16_type": "Tipo Zona 16"
+          "zone_1_name": "Nombre Zona 1",
+          "zone_1_type": "Tipo Zona 1",
+          "zone_2_name": "Nombre Zona 2",
+          "zone_2_type": "Tipo Zona 2",
+          "zone_3_name": "Nombre Zona 3",
+          "zone_3_type": "Tipo Zona 3",
+          "zone_4_name": "Nombre Zona 4",
+          "zone_4_type": "Tipo Zona 4",
+          "zone_5_name": "Nombre Zona 5",
+          "zone_5_type": "Tipo Zona 5",
+          "zone_6_name": "Nombre Zona 6",
+          "zone_6_type": "Tipo Zona 6",
+          "zone_7_name": "Nombre Zona 7",
+          "zone_7_type": "Tipo Zona 7",
+          "zone_8_name": "Nombre Zona 8",
+          "zone_8_type": "Tipo Zona 8",
+          "zone_9_name": "Nombre Zona 9",
+          "zone_9_type": "Tipo Zona 9",
+          "zone_10_name": "Nombre Zona 10",
+          "zone_10_type": "Tipo Zona 10",
+          "zone_11_name": "Nombre Zona 11",
+          "zone_11_type": "Tipo Zona 11",
+          "zone_12_name": "Nombre Zona 12",
+          "zone_12_type": "Tipo Zona 12",
+          "zone_13_name": "Nombre Zona 13",
+          "zone_13_type": "Tipo Zona 13",
+          "zone_14_name": "Nombre Zona 14",
+          "zone_14_type": "Tipo Zona 14",
+          "zone_15_name": "Nombre Zona 15",
+          "zone_15_type": "Tipo Zona 15",
+          "zone_16_name": "Nombre Zona 16",
+          "zone_16_type": "Tipo Zona 16",
+          "zone_1_area": "Zona 1 ?rea",
+          "zone_2_area": "Zona 2 ?rea",
+          "zone_3_area": "Zona 3 ?rea",
+          "zone_4_area": "Zona 4 ?rea",
+          "zone_5_area": "Zona 5 ?rea",
+          "zone_6_area": "Zona 6 ?rea",
+          "zone_7_area": "Zona 7 ?rea",
+          "zone_8_area": "Zona 8 ?rea",
+          "zone_9_area": "Zona 9 ?rea",
+          "zone_10_area": "Zona 10 ?rea",
+          "zone_11_area": "Zona 11 ?rea",
+          "zone_12_area": "Zona 12 ?rea",
+          "zone_13_area": "Zona 13 ?rea",
+          "zone_14_area": "Zona 14 ?rea",
+          "zone_15_area": "Zona 15 ?rea",
+          "zone_16_area": "Zona 16 ?rea"
         }
       }
     },
@@ -84,7 +128,8 @@
     },
     "abort": {
       "already_configured": "Ya configurado",
-      "unique_id_configured": "Host/Puerto existente"
+      "unique_id_configured": "Host/Puerto existente",
+      "single_instance_allowed": "Solo se puede configurar un m?dulo Crow IP. Elimine primero la entrada existente."
     }
   },
   "options": {
@@ -107,18 +152,136 @@
       "areas": {
         "title": "Áreas",
         "description": "Actualizar.",
-        "data": { "area_1_name": "Nombre Área 1", "area_1_code": "Código Área 1", "area_2_name": "Nombre Área 2", "area_2_code": "Código Área 2" }
+        "data": {
+          "area_1_name": "Nombre Área 1",
+          "area_1_code": "Código Área 1",
+          "area_2_name": "Nombre Área 2",
+          "area_2_code": "Código Área 2"
+        }
       },
       "outputs": {
         "title": "Salidas",
         "description": "Actualizar.",
-        "data": { "output_1_name": "Nombre Salida 1", "output_2_name": "Nombre Salida 2", "output_3_name": "Nombre Salida 3", "output_4_name": "Nombre Salida 4", "output_5_name": "Nombre Salida 5", "output_6_name": "Nombre Salida 6", "output_7_name": "Nombre Salida 7", "output_8_name": "Nombre Salida 8" }
+        "data": {
+          "output_1_name": "Nombre Salida 1",
+          "output_2_name": "Nombre Salida 2",
+          "output_3_name": "Nombre Salida 3",
+          "output_4_name": "Nombre Salida 4",
+          "output_5_name": "Nombre Salida 5",
+          "output_6_name": "Nombre Salida 6",
+          "output_7_name": "Nombre Salida 7",
+          "output_8_name": "Nombre Salida 8"
+        }
       },
       "zones": {
         "title": "Zonas",
         "description": "Actualizar.",
-        "data": { "zone_1_name": "Nombre Zona 1", "zone_1_type": "Tipo Zona 1", "zone_2_name": "Nombre Zona 2", "zone_2_type": "Tipo Zona 2", "zone_3_name": "Nombre Zona 3", "zone_3_type": "Tipo Zona 3", "zone_4_name": "Nombre Zona 4", "zone_4_type": "Tipo Zona 4", "zone_5_name": "Nombre Zona 5", "zone_5_type": "Tipo Zona 5", "zone_6_name": "Nombre Zona 6", "zone_6_type": "Tipo Zona 6", "zone_7_name": "Nombre Zona 7", "zone_7_type": "Tipo Zona 7", "zone_8_name": "Nombre Zona 8", "zone_8_type": "Tipo Zona 8", "zone_9_name": "Nombre Zona 9", "zone_9_type": "Tipo Zona 9", "zone_10_name": "Nombre Zona 10", "zone_10_type": "Tipo Zona 10", "zone_11_name": "Nombre Zona 11", "zone_11_type": "Tipo Zona 11", "zone_12_name": "Nombre Zona 12", "zone_12_type": "Tipo Zona 12", "zone_13_name": "Nombre Zona 13", "zone_13_type": "Tipo Zona 13", "zone_14_name": "Nombre Zona 14", "zone_14_type": "Tipo Zona 14", "zone_15_name": "Nombre Zona 15", "zone_15_type": "Tipo Zona 15", "zone_16_name": "Nombre Zona 16", "zone_16_type": "Tipo Zona 16" }
+        "data": {
+          "zone_1_name": "Nombre Zona 1",
+          "zone_1_type": "Tipo Zona 1",
+          "zone_2_name": "Nombre Zona 2",
+          "zone_2_type": "Tipo Zona 2",
+          "zone_3_name": "Nombre Zona 3",
+          "zone_3_type": "Tipo Zona 3",
+          "zone_4_name": "Nombre Zona 4",
+          "zone_4_type": "Tipo Zona 4",
+          "zone_5_name": "Nombre Zona 5",
+          "zone_5_type": "Tipo Zona 5",
+          "zone_6_name": "Nombre Zona 6",
+          "zone_6_type": "Tipo Zona 6",
+          "zone_7_name": "Nombre Zona 7",
+          "zone_7_type": "Tipo Zona 7",
+          "zone_8_name": "Nombre Zona 8",
+          "zone_8_type": "Tipo Zona 8",
+          "zone_9_name": "Nombre Zona 9",
+          "zone_9_type": "Tipo Zona 9",
+          "zone_10_name": "Nombre Zona 10",
+          "zone_10_type": "Tipo Zona 10",
+          "zone_11_name": "Nombre Zona 11",
+          "zone_11_type": "Tipo Zona 11",
+          "zone_12_name": "Nombre Zona 12",
+          "zone_12_type": "Tipo Zona 12",
+          "zone_13_name": "Nombre Zona 13",
+          "zone_13_type": "Tipo Zona 13",
+          "zone_14_name": "Nombre Zona 14",
+          "zone_14_type": "Tipo Zona 14",
+          "zone_15_name": "Nombre Zona 15",
+          "zone_15_type": "Tipo Zona 15",
+          "zone_16_name": "Nombre Zona 16",
+          "zone_16_type": "Tipo Zona 16",
+          "zone_1_area": "Zona 1 ?rea",
+          "zone_2_area": "Zona 2 ?rea",
+          "zone_3_area": "Zona 3 ?rea",
+          "zone_4_area": "Zona 4 ?rea",
+          "zone_5_area": "Zona 5 ?rea",
+          "zone_6_area": "Zona 6 ?rea",
+          "zone_7_area": "Zona 7 ?rea",
+          "zone_8_area": "Zona 8 ?rea",
+          "zone_9_area": "Zona 9 ?rea",
+          "zone_10_area": "Zona 10 ?rea",
+          "zone_11_area": "Zona 11 ?rea",
+          "zone_12_area": "Zona 12 ?rea",
+          "zone_13_area": "Zona 13 ?rea",
+          "zone_14_area": "Zona 14 ?rea",
+          "zone_15_area": "Zona 15 ?rea",
+          "zone_16_area": "Zona 16 ?rea"
+        }
       }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "mains": {
+        "name": "Alimentaci?n el?ctrica"
+      },
+      "battery": {
+        "name": "Bater?a del sistema"
+      },
+      "tamper": {
+        "name": "Sabotaje del sistema"
+      },
+      "line": {
+        "name": "L?nea telef?nica"
+      },
+      "dialler": {
+        "name": "Marcador"
+      },
+      "zone_battery": {
+        "name": "Bater?a de zona"
+      }
+    },
+    "sensor": {
+      "system_status": {
+        "name": "Estado del sistema"
+      },
+      "last_alarm": {
+        "name": "{area} ?ltima alarma"
+      }
+    },
+    "button": {
+      "toggle_chime": {
+        "name": "Alternar zumbador"
+      },
+      "relay_1": {
+        "name": "Rel? 1"
+      },
+      "relay_2": {
+        "name": "Rel? 2"
+      }
+    }
+  },
+  "exceptions": {
+    "command_failed": {
+      "message": "No se pudo enviar el comando al panel de alarma ({command}). Compruebe la conexi?n e int?ntelo de nuevo."
+    },
+    "code_required": {
+      "message": "No se proporcion? ning?n c?digo de alarma y no hay ninguno configurado para esta ?rea."
+    }
+  },
+  "issues": {
+    "connection_lost": {
+      "title": "M?dulo Crow IP inaccesible",
+      "description": "La integraci?n no pudo conectarse al m?dulo Crow IP en {host}:{port} tras varios intentos. Compruebe que el m?dulo tenga alimentaci?n y est? en la red."
     }
   }
 }

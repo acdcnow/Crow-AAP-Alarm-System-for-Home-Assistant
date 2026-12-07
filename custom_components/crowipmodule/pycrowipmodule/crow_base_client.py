@@ -14,6 +14,7 @@ Two behaviours here exist purely to keep Home Assistant quiet:
   heals within one reconnect is not announced at all.
 """
 import logging
+import random
 import re
 import socket
 import threading
@@ -29,16 +30,54 @@ _LOGGER = logging.getLogger(__name__)
 _RECV_TIMEOUT = 5.0
 
 # How long a link has to have held before a drop is treated as a network blip
-# that is worth one immediate retry. A link that flaps faster than this is a real
+# that is worth an immediate retry. A link that flaps faster than this is a real
 # failure and goes through the backoff instead, which is what stops a panel that
 # accepts and immediately drops from being hammered.
 _STABLE_CONNECTION = 5.0
+
+# After this much uptime the immediate-retry budget is reset: a long healthy
+# link earns a fresh blip allowance.
+_STABLE_RESET = 60.0
+
+# At most this many immediate retries in a row; a link that keeps dropping after
+# a few seconds then goes through the backoff.
+_MAX_IMMEDIATE_RETRIES = 2
+
+# Exponential backoff for real outages (seconds), with full jitter.
+_RECONNECT_BASE = 2.0
+_RECONNECT_MAX = 30.0
 
 # Whatever the config entry carries, the keep-alive is clamped into this range.
 # Below the lower bound the driver would probe on every read timeout, above the
 # upper bound it would not keep anything alive.
 _MIN_KEEPALIVE = 15.0
 _MAX_KEEPALIVE = 3600.0
+
+# A STATUS probe that has not produced a single byte within this long means the
+# connection is half-open: the socket still looks alive but the peer is gone.
+# The timeout scales with the keep-alive but stays inside [10, 30] seconds.
+_PROBE_TIMEOUT_MIN = 10.0
+_PROBE_TIMEOUT_MAX = 30.0
+
+# Minimum gap between two commands on the wire. The 2017 firmware needs a
+# moment between a command and the keypad sequence that follows it.
+_COMMAND_GAP = 0.25
+
+# The receive buffer is a line buffer; a peer that never sends a newline must
+# not grow it without bound. 64 KiB is far above any legitimate status dump.
+_MAX_BUFFER = 64 * 1024
+
+# How long stop() waits for the worker thread to exit.
+_THREAD_JOIN_TIMEOUT = 5.0
+
+# Precompiled once: the parser runs on every received line.
+_COMPILED_FORMATS = tuple(
+    (re.compile(pattern), fmt) for pattern, fmt in RESPONSE_FORMATS.items()
+)
+
+# KEYS carries the user code; the Enter suffix ("E") stays visible so a log
+# still shows that a keypad sequence was sent.
+_KEYS_LINE = re.compile(r"^(KEYS\s+)(\S+)$", re.IGNORECASE)
 
 # The area state flags that exclude each other: an area message sets exactly one
 # of them and clears the rest, so all five take part in "did anything change?".
@@ -113,10 +152,57 @@ class CrowIPModuleClient:
         self._thread = None
         self._wakeup = threading.Event()
 
-        self._base_reconnect_delay = 10
+        self._base_reconnect_delay = _RECONNECT_BASE
         self._reconnect_delay = self._base_reconnect_delay
-        self._max_reconnect_delay = 60
+        self._max_reconnect_delay = _RECONNECT_MAX
         self._stable_connection = _STABLE_CONNECTION
+        self._immediate_retries = 0
+
+        # Health / watchdog bookkeeping (monotonic seconds).
+        self._last_rx = None
+        self._connected_since = None
+        self._probe_sent_at = None
+        self._last_command_at = None
+
+        # Counters exposed through diagnostics.
+        self._reconnect_count = 0
+        self._failed_connect_count = 0
+        self._consecutive_failed_connects = 0
+        self._ever_connected = False
+        self._rx_lines = 0
+        self._unhandled_lines = 0
+
+    @property
+    def probe_timeout(self) -> float:
+        """Seconds a STATUS probe may stay unanswered before the link is dead."""
+        return max(
+            _PROBE_TIMEOUT_MIN,
+            min(_PROBE_TIMEOUT_MAX, self.keepalive / 2.0),
+        )
+
+    @property
+    def diagnostics(self) -> dict:
+        """Connection health and counters, safe to serialise to JSON."""
+        now = time.monotonic()
+        return {
+            "connected": self._reported_connected,
+            "socket_connected": self._is_connected,
+            "seconds_since_last_rx": (
+                None if self._last_rx is None else round(now - self._last_rx, 1)
+            ),
+            "seconds_connected": (
+                None
+                if self._connected_since is None or not self._is_connected
+                else round(now - self._connected_since, 1)
+            ),
+            "reconnect_count": self._reconnect_count,
+            "failed_connect_count": self._failed_connect_count,
+            "consecutive_failed_connects": self._consecutive_failed_connects,
+            "keepalive": self.keepalive,
+            "probe_timeout": self.probe_timeout,
+            "rx_lines": self._rx_lines,
+            "unhandled_lines": self._unhandled_lines,
+        }
 
     # ------------------------------------------------------------------ #
     # Lifecycle
@@ -135,28 +221,46 @@ class CrowIPModuleClient:
             self._thread.start()
 
     def stop(self):
-        """Stop the worker thread and close the socket."""
+        """Stop the worker thread, close the socket, and wait for the thread."""
         _LOGGER.debug("Stop requested for Crow IP client.")
         self._running = False
         self._is_connected = False
         self._wakeup.set()
         self._close_socket()
 
+        thread = self._thread
+        if (
+            thread is not None
+            and thread.is_alive()
+            and thread is not threading.current_thread()
+        ):
+            thread.join(_THREAD_JOIN_TIMEOUT)
+            if thread.is_alive():
+                _LOGGER.warning(
+                    "Crow IP client thread did not stop within %.0f seconds.",
+                    _THREAD_JOIN_TIMEOUT,
+                )
+        self._thread = None
+
     def _run_loop(self):
-        """Supervised connect/listen/reconnect loop with exponential backoff.
+        """Supervised connect/listen/reconnect loop with jittered backoff.
 
         A dropped link is not announced immediately. A connection that had been
-        up for a while is retried once, straight away; if that retry succeeds the
-        outage never happened as far as Home Assistant is concerned. Only when it
-        keeps failing is the disconnect reported and the backoff started.
+        up for a while is retried straight away, up to
+        ``_MAX_IMMEDIATE_RETRIES`` times in a row; if that retry succeeds the
+        outage never happened as far as Home Assistant is concerned. Only when
+        the retries are exhausted is the disconnect reported and the backoff
+        started.
         """
         while self._running:
             attempt_started = time.monotonic()
             connected = self._connect()
             if connected:
+                if self._ever_connected:
+                    self._reconnect_count += 1
+                self._ever_connected = True
                 self._notify_connection(True)
                 self._reconnect_delay = self._base_reconnect_delay
-                # Give the module a moment, then pull a full status dump.
                 self.request_status()
                 self._listen_loop()
 
@@ -167,22 +271,38 @@ class CrowIPModuleClient:
             self._close_socket()
 
             uptime = time.monotonic() - attempt_started
-            if connected and uptime >= self._stable_connection:
-                # The link was healthy: absorb the blip by reconnecting at once.
+            if connected and uptime >= _STABLE_RESET:
+                self._immediate_retries = 0
+            if (
+                connected
+                and uptime >= self._stable_connection
+                and self._immediate_retries < _MAX_IMMEDIATE_RETRIES
+            ):
+                self._immediate_retries += 1
                 _LOGGER.debug(
-                    "Connection to %s:%s dropped after %.1fs - retrying immediately.",
+                    "Connection to %s:%s dropped after %.1fs - retrying immediately "
+                    "(%d/%d).",
                     self.host,
                     self.port,
                     uptime,
+                    self._immediate_retries,
+                    _MAX_IMMEDIATE_RETRIES,
                 )
                 continue
 
+            self._immediate_retries = 0
             self._notify_connection(False)
 
-            delay = self._reconnect_delay
-            _LOGGER.info("Reconnecting to Crow IP Module in %d seconds...", delay)
+            delay = random.uniform(
+                0.0, min(self._reconnect_delay, self._max_reconnect_delay)
+            )
+            _LOGGER.info(
+                "Reconnecting to Crow IP Module in %.1f seconds...", delay
+            )
             self._wakeup.wait(delay)
-            self._reconnect_delay = min(self._reconnect_delay * 2, self._max_reconnect_delay)
+            self._reconnect_delay = min(
+                self._reconnect_delay * 2, self._max_reconnect_delay
+            )
 
         _LOGGER.debug("Crow IP client worker loop exited.")
 
@@ -197,18 +317,55 @@ class CrowIPModuleClient:
             _LOGGER.info("Connecting to Crow IP Module at %s:%s", self.host, self.port)
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(self.timeout)
+            # Publish the socket before connect() so stop() can abort a connect
+            # that is still in progress; otherwise a half-open SYN (the panel was
+            # power-cycled mid-reconnect) keeps the worker alive for the whole
+            # connection timeout and Home Assistant cannot unload promptly.
+            self._socket = sock
             sock.connect((self.host, self.port))
+            # Ask the kernel to notice a dead peer even while the application is
+            # idle. The STATUS watchdog below stays the primary mechanism because
+            # keep-alive settings are platform dependent.
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                if hasattr(socket, "TCP_KEEPIDLE"):
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 30)
+                if hasattr(socket, "TCP_KEEPINTVL"):
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 10)
+                if hasattr(socket, "TCP_KEEPCNT"):
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
+            except OSError as err:  # noqa: PERF203 - keep-alive is best effort
+                _LOGGER.debug("Could not configure TCP keep-alive: %s", err)
             # Shorten timeout for the read loop so it services keep-alive/shutdown.
             sock.settimeout(_RECV_TIMEOUT)
             self._socket = sock
             self._is_connected = True
+            self._last_rx = time.monotonic()
+            self._connected_since = self._last_rx
+            self._probe_sent_at = None
+            self._consecutive_failed_connects = 0
             _LOGGER.info("Connected to Crow IP Module at %s:%s.", self.host, self.port)
             return True
         except (OSError, socket.timeout) as err:
-            _LOGGER.warning("Failed to connect to Crow IP Module (%s:%s): %s", self.host, self.port, err)
             self._is_connected = False
             self._close_socket()
+            if not self._running:
+                # stop() closed the socket under us; this is a shutdown, not an
+                # outage, so it must not count as a failed connection attempt.
+                return False
+            self._failed_connect_count += 1
+            self._consecutive_failed_connects += 1
+            # The first failure of an outage is worth a warning; retries at
+            # warning level would fill the log for the whole outage.
+            log = _LOGGER.warning if self._consecutive_failed_connects == 1 else _LOGGER.debug
+            log(
+                "Failed to connect to Crow IP Module (%s:%s): %s",
+                self.host,
+                self.port,
+                err,
+            )
             self._notify_login_timeout()
+            self._notify_connect_failed(self._consecutive_failed_connects)
             return False
 
     def _listen_loop(self):
@@ -222,20 +379,52 @@ class CrowIPModuleClient:
                     _LOGGER.warning("Crow IP Module closed the connection.")
                     break
 
+                self._last_rx = time.monotonic()
                 buffer += data.decode("ascii", errors="ignore")
+                if len(buffer) > _MAX_BUFFER:
+                    # A peer that never sends a newline must not grow the buffer
+                    # without bound. Dropping the link resynchronises from the
+                    # full status dump the next connection asks for.
+                    _LOGGER.warning(
+                        "Crow IP Module receive buffer exceeded %d bytes without a "
+                        "line break - dropping the connection.",
+                        _MAX_BUFFER,
+                    )
+                    self._is_connected = False
+                    self._close_socket()
+                    break
+
                 while "\r\n" in buffer or "\n" in buffer:
                     sep = "\r\n" if "\r\n" in buffer else "\n"
                     line, buffer = buffer.split(sep, 1)
                     line = line.strip()
                     if line:
+                        self._rx_lines += 1
                         _LOGGER.debug("RX: %s", line)
                         self._dispatch_line(line)
 
             except socket.timeout:
+                now = time.monotonic()
+                if (
+                    self._probe_sent_at is not None
+                    and now - self._probe_sent_at >= self.probe_timeout
+                    and (self._last_rx is None or self._last_rx < self._probe_sent_at)
+                ):
+                    # The probe got no reply at all: the socket still looks open
+                    # but the peer is gone. Closing it lets the supervisor
+                    # reconnect instead of reporting a healthy dead link forever.
+                    _LOGGER.warning(
+                        "No response from Crow IP Module for %.0fs after a status "
+                        "probe - dropping the connection.",
+                        now - self._probe_sent_at,
+                    )
+                    self._is_connected = False
+                    self._close_socket()
+                    break
                 # Idle tick: send keep-alive STATUS if the interval elapsed.
-                if time.monotonic() - last_keepalive >= self.keepalive:
+                if now - last_keepalive >= self.keepalive:
                     if self.request_status():
-                        last_keepalive = time.monotonic()
+                        last_keepalive = now
                 continue
             except (OSError, socket.error) as err:
                 if self._running:
@@ -246,6 +435,7 @@ class CrowIPModuleClient:
                 break
 
         self._is_connected = False
+        self._probe_sent_at = None
         self._close_socket()
 
     def _close_socket(self):
@@ -291,6 +481,8 @@ class CrowIPModuleClient:
             if connected == self._reported_connected:
                 return
             self._reported_connected = connected
+        if connected:
+            self._consecutive_failed_connects = 0
         cb = getattr(self.panel, "callback_connected", None) if self.panel else None
         if callable(cb):
             try:
@@ -306,22 +498,64 @@ class CrowIPModuleClient:
             except Exception as err:  # noqa: BLE001
                 _LOGGER.error("Error in login-timeout callback: %s", err)
 
+    def _notify_connect_failed(self, consecutive_failures: int):
+        """Report a failed connect attempt and how many failed in a row."""
+        cb = (
+            getattr(self.panel, "callback_connect_failed", None)
+            if self.panel
+            else None
+        )
+        if callable(cb):
+            try:
+                cb(consecutive_failures)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.error("Error in connect-failed callback: %s", err)
+
+    @staticmethod
+    def _redact_command(data: str) -> str:
+        """Mask the user code in a ``KEYS <code>E`` command."""
+        match = _KEYS_LINE.match(data)
+        if match is None:
+            return data
+        prefix, keys = match.groups()
+        # Keep the trailing Enter marker ("E") visible, mask the code itself.
+        if keys.upper().endswith("E"):
+            return f"{prefix}****{keys[-1]}"
+        return f"{prefix}****"
+
     # ------------------------------------------------------------------ #
     # Sending
     # ------------------------------------------------------------------ #
     def send_data(self, data: str) -> bool:
-        """Send a raw string, appending the CR/LF terminator."""
+        """Send a raw string, appending the CR/LF terminator.
+
+        Blocks for at most the command gap plus the socket send timeout, so it
+        must run in an executor, never on the event loop.
+        """
         if not self._is_connected or self._socket is None:
-            _LOGGER.warning("Cannot send '%s': not connected.", data)
+            _LOGGER.warning(
+                "Cannot send '%s': not connected.", self._redact_command(data)
+            )
             return False
         payload = (data + "\r\n").encode("ascii")
         try:
             with self._send_lock:
+                if self._last_command_at is not None:
+                    remaining = _COMMAND_GAP - (
+                        time.monotonic() - self._last_command_at
+                    )
+                    if remaining > 0:
+                        time.sleep(remaining)
                 self._socket.sendall(payload)
-            _LOGGER.debug("TX: %s", payload)
+                self._last_command_at = time.monotonic()
+            _LOGGER.debug("TX: %s", self._redact_command(data))
             return True
         except (OSError, socket.error) as err:
-            _LOGGER.error("Failed to send '%s': %s. Dropping connection.", data, err)
+            _LOGGER.error(
+                "Failed to send '%s': %s. Dropping connection.",
+                self._redact_command(data),
+                err,
+            )
             self._is_connected = False
             self._close_socket()
             return False
@@ -347,38 +581,41 @@ class CrowIPModuleClient:
 
     def request_status(self) -> bool:
         """Ask the panel for a full status dump (also used as keep-alive)."""
-        return self.send_command("status", "")
+        ok = self.send_command("status", "")
+        if ok:
+            self._probe_sent_at = time.monotonic()
+        return ok
 
     # ------------------------------------------------------------------ #
     # Public commands (called by CrowIPAlarmPanel)
     # ------------------------------------------------------------------ #
-    def arm_stay(self):
-        self.send_command("stay", "")
+    def arm_stay(self) -> bool:
+        return self.send_command("stay", "")
 
-    def arm_away(self):
-        self.send_command("arm", "")
+    def arm_away(self) -> bool:
+        return self.send_command("arm", "")
 
-    def disarm(self, code):
-        self.send_command("disarm", str(code) + "E")
+    def disarm(self, code) -> bool:
+        ok = self.send_command("disarm", str(code) + "E")
         self.request_status()
+        return ok
 
-    def send_keys(self, keys):
-        self.send_command("keys", str(keys) + "E")
+    def send_keys(self, keys) -> bool:
+        return self.send_command("keys", str(keys) + "E")
 
-    def panic_alarm(self, panic_type):
-        self.send_command("panic", "")
+    def panic_alarm(self, panic_type) -> bool:
+        return self.send_command("panic", "")
 
-    def toggle_output(self, output_number):
-        self.send_command("toogle_output_x", str(output_number))
+    def toggle_output(self, output_number) -> bool:
+        return self.send_command("toogle_output_x", str(output_number))
 
-    def toggle_chime(self):
-        self.send_command("toggle_chime", "")
+    def toggle_chime(self) -> bool:
+        return self.send_command("toggle_chime", "")
 
-    def activate_relay(self, relay_no):
+    def activate_relay(self, relay_no) -> bool:
         if int(relay_no) == 1:
-            self.send_command("relay_1_on", "")
-        else:
-            self.send_command("relay_2_on", "")
+            return self.send_command("relay_1_on", "")
+        return self.send_command("relay_2_on", "")
 
     # ------------------------------------------------------------------ #
     # Receiving / parsing
@@ -414,12 +651,17 @@ class CrowIPModuleClient:
                 _LOGGER.error("Error in callback %s: %s", parsed.get("callback"), err)
 
     def _parse_line(self, raw: str) -> dict:
-        """Match a line against RESPONSE_FORMATS and build a parsed record."""
+        """Match a line against the protocol table and build a parsed record.
+
+        Patterns are anchored with ``fullmatch``: the previous prefix match let
+        ``ZBY1`` also match the shorter ``ZB`` style patterns and could route a
+        line to the wrong handler.
+        """
         result = {}
         if not raw:
             return result
-        for pattern, fmt in RESPONSE_FORMATS.items():
-            match = re.match(pattern, raw)
+        for pattern, fmt in _COMPILED_FORMATS:
+            match = pattern.fullmatch(raw)
             if not match:
                 continue
             result["attribute"] = fmt["attr"]
@@ -431,6 +673,10 @@ class CrowIPModuleClient:
                 result["area"] = fmt["area"]
             result["data"] = match.group("data") if match.groupdict().get("data") else ""
             break
+
+        if not result:
+            self._unhandled_lines += 1
+            _LOGGER.debug("Unhandled line from Crow IP Module: %s", raw)
         return result
 
     def handle_system_state_change(self, msg):
@@ -464,6 +710,7 @@ class CrowIPModuleClient:
             tuple(status.get(flag, False) for flag in _AREA_FLAGS),
             status.get("alarm", False),
             status.get("alarm_zone", ""),
+            frozenset(status.get("alarm_zones") or ()),
         )
 
         # A new area state message is exclusive: clear the others first.
@@ -474,11 +721,13 @@ class CrowIPModuleClient:
         if status["disarmed"]:
             status["alarm"] = False
             status["alarm_zone"] = ""
+            status["alarm_zones"] = set()
 
         after = (
             tuple(status.get(flag, False) for flag in _AREA_FLAGS),
             status.get("alarm", False),
             status.get("alarm_zone", ""),
+            frozenset(status.get("alarm_zones") or ()),
         )
         if before == after:
             return None
@@ -488,7 +737,8 @@ class CrowIPModuleClient:
 
     def handle_zone_state_change(self, msg):
         zone_number = msg["data"]
-        state = self.panel.zone_state.get(int(zone_number))
+        zone_int = int(zone_number)
+        state = self.panel.zone_state.get(zone_int)
         if state is None:
             return None
         status = state["status"]
@@ -500,21 +750,39 @@ class CrowIPModuleClient:
         status[attribute] = msg["status"]
 
         if attribute == "alarm":
-            for area_idx in self.panel.area_state:
+            if msg["status"]:
+                area_idx = self.panel.zone_area(zone_int)
                 area_status = self.panel.area_state[area_idx]["status"]
-                if msg["status"]:
-                    area_status["alarm"] = True
-                    area_status["alarm_zone"] = zone_number
-                else:
-                    area_status["alarm"] = False
-                    area_status["alarm_zone"] = ""
-            # Refresh alarm panel entities as well as the zone sensor.
-            for label in ("A", "B"):
-                cb = getattr(self.panel, "callback_area_state_change", None)
-                if callable(cb):
-                    try:
-                        cb(label)
-                    except Exception as err:  # noqa: BLE001
-                        _LOGGER.error("Error invoking area callback: %s", err)
+                area_status.setdefault("alarm_zones", set()).add(zone_int)
+                area_status["alarm"] = True
+                area_status["alarm_zone"] = zone_number
+                self._notify_area_change(area_idx)
+            else:
+                # A restore must only clear the area when no other zone in it is
+                # still in alarm. Restoring one of two alarmed zones used to
+                # report the whole area as disarmed.
+                for area_idx, area in self.panel.area_state.items():
+                    area_status = area["status"]
+                    alarm_zones = area_status.setdefault("alarm_zones", set())
+                    if zone_int not in alarm_zones:
+                        continue
+                    alarm_zones.discard(zone_int)
+                    if not alarm_zones:
+                        area_status["alarm"] = False
+                        area_status["alarm_zone"] = ""
+                    else:
+                        area_status["alarm_zone"] = str(max(alarm_zones))
+                    self._notify_area_change(area_idx)
 
         return zone_number
+
+    def _notify_area_change(self, area_idx: int) -> None:
+        """Tell the area entities of one area that their state changed."""
+        cb = getattr(self.panel, "callback_area_state_change", None)
+        if not callable(cb):
+            return
+        label = "A" if area_idx == 1 else "B"
+        try:
+            cb(label)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.error("Error invoking area callback: %s", err)
